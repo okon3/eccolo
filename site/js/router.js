@@ -12,6 +12,9 @@ export const WALK = {
 export const HORIZON = 90 * 60; // Past an hour and a half, you are travelling rather than getting around.
 export const NIGHT_ENDS = 28 * 3600; // Four in the morning: whoever isn't home by then waits for the first bus.
 
+/** Timetables are read by the second, but while the day plays the hour falls in between. */
+const whole = Math.ceil;
+
 const NEVER = 2 ** 30;
 
 export class Router {
@@ -134,6 +137,7 @@ export class Router {
    * that takes you enters and leaves it.
    */
   reach(day, source, time, horizon = HORIZON) {
+    time = whole(time);
     const plan = this.day(day);
     this.#scan(plan, source, time, horizon);
     const minutes = new Float32Array(this.count);
@@ -172,6 +176,7 @@ export class Router {
 
   /** The best way from `source` to `target`: a list of walks and rides, or null. */
   journey(day, source, time, target, horizon = HORIZON) {
+    time = whole(time);
     const plan = this.day(day);
     this.#scan(plan, source, time, horizon);
     if (this.arrive[target] === NEVER) return null;
@@ -210,6 +215,7 @@ export class Router {
 
   /** Several people leave at the same time: how long until all of them can be at each stop. */
   meet(day, sources, time, horizon = HORIZON) {
+    time = whole(time);
     const plan = this.day(day);
     const each = [];
     const enter = new Float32Array(this.links.count).fill(Infinity);
@@ -271,6 +277,7 @@ export class Router {
 
   /** The next buses at a stop: one for each line and direction, within `span` seconds. */
   board(day, stop, time, span = 3600) {
+    time = whole(time);
     const plan = this.day(day);
     const next = new Map();
     let passages = 0;

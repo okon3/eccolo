@@ -1,4 +1,4 @@
-// Draws roads, stops and buses with WebGL 2. Positions arrive in metres; the camera, the lens and the
+// Draws roads, stops and buses with WebGL 2. Positions arrive in metres; the camera and the
 // colours of time live in the shaders, so moving the map costs nothing and a new departure costs one texture.
 
 const WIDE = 128; // Stops and roads are read from textures this many texels wide.
@@ -9,21 +9,9 @@ precision highp int;
 uniform vec2 size;     // CSS pixels.
 uniform vec3 camera;   // Centre in metres, pixels per metre.
 uniform vec2 centre;   // Where on screen the camera points.
-uniform vec4 lens;     // x, y, radius in pixels; strength.
 const int WIDE = ${WIDE};
 ivec2 cell(int i) { return ivec2(i % WIDE, i / WIDE); }
-float swell = 1.;
-vec2 project(vec2 metres) {
-  vec2 p = centre + (metres - camera.xy) * camera.z * vec2(1., -1.);
-  vec2 d = p - lens.xy;
-  float far = length(d) / lens.z;
-  if (lens.w > 0. && far < 1.) {
-    float zoom = (lens.w + 1.) / (lens.w * far + 1.);
-    p = lens.xy + d * zoom;
-    swell = 1. + (zoom - 1.) * .28;
-  }
-  return p;
-}
+vec2 project(vec2 metres) { return centre + (metres - camera.xy) * camera.z * vec2(1., -1.); }
 vec4 place(vec2 p, float depth) { return vec4(p.x / size.x * 2. - 1., 1. - p.y / size.y * 2., depth, 1.); }
 `;
 
@@ -78,7 +66,7 @@ void main() {
   vec2 way = q - p;
   float far = length(way);
   way = far > .001 ? way / far : vec2(1., 0.);
-  wide = (lit ? thick : thin) * swell;
+  wide = lit ? thick : thin;
   vec2 corner = mix(p, q, t) + vec2(-way.y, way.x) * side * wide + way * (t * 2. - 1.) * wide * .6;
   float depth = .98;
   if (lit) depth = kind == 1 ? .5 + clamp((clock - when.x) / (fade * 4.), 0., 1.) * .4 : (min(when.x, when.y) <= clock ? clamp(when.x / 600., 0., .8) : .9);
@@ -128,7 +116,7 @@ void main() {
   vec4 at = texelFetch(stops, cell(gl_VertexID), 0);
   vec2 p = project(at.xy);
   bool lit = minutes.x <= clock;
-  float r = dot_ * weight * swell;
+  float r = dot_ * weight;
   float pop = lit ? 1.3 + .9 * exp(-(clock - minutes.x) * .45) : 1.;
   if (!lit) r *= 1. - bare;
   r *= pop * smoothstep(0., 1500., grown - length(at.xy - at.zw));
@@ -165,7 +153,7 @@ out vec3 inside; flat out vec2 shape;
 void main() {
   vec2 p = project(mark.xy);
   inside = fill;
-  shape = vec2(mark.z * mix(1., swell, .5), mark.w);
+  shape = mark.zw;
   gl_Position = place(p, 0.);
   gl_PointSize = (shape.x + shape.y + 1.) * 2. * pixels;
 }`;

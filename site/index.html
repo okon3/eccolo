@@ -37,8 +37,14 @@
 
     <footer>
       <div class="above">
-        <div id="legend" data-words role="group" aria-label="Minuti di viaggio"></div>
-        <button type="button" id="about" popovertarget="facts">Orari TPER, dati e limiti</button>
+        <div id="reach" data-words>
+          <p id="ask"></p>
+          <div id="legend" role="group" aria-labelledby="ask"></div>
+        </div>
+        <div class="tools">
+          <button type="button" id="now" class="solid" hidden>Torna ad adesso</button>
+          <button type="button" id="about" popovertarget="facts">Orari TPER, dati e limiti</button>
+        </div>
       </div>
       <div id="strip">
         <button type="button" id="play" aria-pressed="false" aria-label="Fai scorrere il tempo">
@@ -61,6 +67,10 @@
     <div id="when" popover class="panel">
       <div class="kinds"></div>
       <label>Un altro giorno <input type="date"></label>
+    </div>
+
+    <div id="long" popover class="panel">
+      <div class="kinds"></div>
     </div>
 
     <div id="facts" popover class="panel facts"></div>

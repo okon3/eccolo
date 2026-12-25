@@ -77,9 +77,19 @@ const lightQuestion = oracle.follow(), routeQuestion = oracle.follow(), signQues
 
 // ---- State ----
 
-const today = clamp(Math.round((Date.parse(toISO(Date.now() + 3_600_000)) - firstDay) / 86_400_000), 0, lastDay);
+const wall = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'medium' });
+/** The day and the hour in Bologna right now. Before four in the morning it is still the night of the day before. */
+function present() {
+  const [date, hour] = wall.format(Date.now()).split(' ');
+  const [h, m, s] = hour.split(':').map(Number);
+  const night = h < 4 ? 1 : 0;
+  return { day: Math.round((Date.parse(date) - firstDay) / 86_400_000) - night, time: h * 3600 + m * 60 + s + night * 86_400 };
+}
+/** Whether the timetables we have say anything about today. */
+const covered = () => present().day >= 0 && present().day <= lastDay;
+const today = () => clamp(present().day, 0, lastDay);
 /** The next date of a kind, or the last one there was. */
-const nextOf = (kinds, from = today) => {
+const nextOf = (kinds, from = today()) => {
   for (let day = from; day <= lastDay; day++) if (kinds.includes(network.kinds[day])) return day;
   for (let day = from; day >= 0; day--) if (kinds.includes(network.kinds[day])) return day;
   return from;
@@ -88,15 +98,16 @@ const state = {
   mode: 'arrivo',
   stop: byCode.get('100') ?? 0, // Piazza Maggiore, until you choose yours.
   others: [], // Who else is coming, in the view for meeting.
-  day: nextOf('S'),
-  time: 8.5 * 3600,
+  day: 0,
+  time: 0,
+  live: true, // The hour is the one on the wall, and moves with it.
   limit: 45,
   pinned: false,
   target: -1, // Where you want to go: under the mouse, or tapped.
   hovered: -1,
 };
-const kept = { arrivo: 8.5 * 3600, casa: 22 * 3600, giornata: still.matches ? 8 * 3600 : BEGINS + 1800 }; // Each kind of view remembers its hour.
-const clockOf = (mode) => (mode === 'casa' || mode === 'giornata' ? mode : 'arrivo');
+// The film of the day has an hour of its own; the other views share theirs. This is the one not in use.
+let aside = { time: still.matches ? 8 * 3600 : BEGINS + 1800, live: false };
 
 function readAddress() {
   const said = new URLSearchParams(location.hash.slice(1));
@@ -108,10 +119,14 @@ function readAddress() {
   }
   state.others = (said.get('con') ?? '').split(',').filter((code) => byCode.has(code)).map((code) => byCode.get(code)).slice(0, 4);
   const day = Math.round((Date.parse(said.get('giorno')) - firstDay) / 86_400_000);
-  if (day >= 0 && day <= lastDay) state.day = day;
+  const dated = day >= 0 && day <= lastDay;
   const [h, m] = (said.get('ora') ?? '').split(':').map(Number);
-  state.time = kept[clockOf(state.mode)];
-  if (h >= 0 && h < 24 && m >= 0 && m < 60) state.time = (h * 60 + m) * 60 + (h < 4 ? 86_400 : 0);
+  const timed = h >= 0 && h < 24 && m >= 0 && m < 60;
+  state.day = dated ? day : covered() ? today() : nextOf('S');
+  state.time = present().time;
+  state.live = !dated && !timed && covered();
+  if (state.mode === 'giornata') [state.time, state.live, aside] = [aside.time, false, { time: state.time, live: state.live }];
+  if (timed) state.time = (h * 60 + m) * 60 + (h < 4 ? 86_400 : 0);
   if (STEPS.includes(Number(said.get('entro')))) state.limit = Number(said.get('entro'));
 }
 readAddress();
@@ -119,7 +134,8 @@ let addressTimer = 0;
 function writeAddress() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(() => {
-    const parts = [['vista', state.mode], ['fermata', stops.code[state.stop]], ['giorno', toISO(dateOf(state.day))], ['ora', clock(state.time)]];
+    const parts = [['vista', state.mode], ['fermata', stops.code[state.stop]]];
+    if (!state.live) parts.push(['giorno', toISO(dateOf(state.day))], ['ora', clock(state.time)]); // Otherwise: whenever you open it.
     if (state.mode !== 'casa' && state.mode !== 'giornata') parts.push(['entro', state.limit]);
     if (state.mode === 'incontro' && state.others.length) parts.push(['con', state.others.map((stop) => stops.code[stop]).join(',')]);
     history.replaceState(null, '', `#${parts.map((part) => part.join('=')).join('&')}`);
@@ -160,7 +176,7 @@ function shine({ minutes, enter, leave }, restart) {
   }
   light.sorted = light.minutes.slice().sort().subarray(0, reached);
   light.longest = reached ? light.sorted[reached - 1] : 0;
-  light.clock = restart && !still.matches ? 0 : 1e5;
+  if (restart) light.clock = still.matches ? 1e5 : 0; // Otherwise it goes on from where it is.
   if (still.matches) light.before = 0;
   painter.changed('minutes');
   painter.changed('times');
@@ -263,6 +279,7 @@ const text = makeText({
   act: {
     find: (button) => openPanel($('#find'), button),
     when: (button) => openPanel($('#when'), button),
+    long: (button) => openPanel($('#long'), button),
     remove: (stop) => toggle(stop),
   },
 });
@@ -271,7 +288,7 @@ const HINTS = {
   arrivo: (s) =>
     touch.matches
       ? s.pinned ? 'Tocca un’altra fermata per vedere come ci arrivi.' : 'Tocca una fermata per partire da lì.'
-      : s.pinned ? 'Passa su un’altra fermata per vedere come ci arrivi. Un clic la fa diventare la partenza; Esc libera il mouse.' : 'Passa sulla mappa per partire da un’altra fermata. Un clic la tiene ferma.',
+      : s.pinned ? 'Passa su un’altra fermata per vedere come ci arrivi, cliccala per partire da lì. Per lasciare la partenza cliccala di nuovo, o premi Esc.' : 'Passa su una fermata per partire da lì. Un clic la tiene ferma.',
   tempo: () => (touch.matches ? 'Tocca una fermata per vedere come ci arrivi.' : 'Clicca una fermata per metterla al centro. Fai scorrere la giornata e guarda la città respirare.'),
   incontro: (s) => (s.others.length ? (touch.matches ? 'Tocca per aggiungere qualcuno, fino a cinque.' : 'Clicca per aggiungere qualcuno, fino a cinque. Passa su una fermata per vedere quanto ci mette ciascuno.') : `${touch.matches ? 'Tocca' : 'Clicca'} sulla mappa la fermata da cui parte.`),
   casa: () => `Le fermate si spengono quando passa l’ultimo autobus che ti riporta a casa. ${touch.matches ? 'Tocca' : 'Passa su'} una fermata per sapere qual è.`,
@@ -280,7 +297,7 @@ const HINTS = {
 
 function write() {
   const { mode, stop, others, limit, target } = state;
-  const date = +dateOf(state.day);
+  const date = +dateOf(state.day + (state.time >= 86_400 ? 1 : 0)); // After midnight the night goes on, but the date is the next one.
   const meeting = light.result?.each ? light.result : null;
   const best = mode === 'incontro' ? meeting?.best ?? -1 : -1;
   let changed = text.say(mode, { stop, date, limit, sources: mode === 'incontro' ? sources() : [], best });
@@ -304,6 +321,11 @@ function write() {
 
   tick();
   if (others.length && mode === 'incontro' && best >= 0) text.number('meet', clock(state.time + light.minutes[best] * 60));
+  const away = !state.live && covered();
+  if ($('#now').hidden === away) {
+    $('#now').hidden = !away;
+    changed = true;
+  }
   if (changed) measureWords();
   writeAddress();
 }
@@ -319,10 +341,10 @@ function tick() {
 
 new ResizeObserver(() => measureWords()).observe($('#say')); // A number may push the sentence onto one more line.
 let words = []; // Where there is text, in pixels: the map steps back.
-let corner = [0, 0, 0, 0]; // The way to the notes: only names step back from it.
+let corner = [0, 0, 0, 0]; // The buttons on the right: only names and signs step back from them.
 function measureWords() {
   requestAnimationFrame(() => {
-    const { left, top, right, bottom } = $('#about').getBoundingClientRect();
+    const { left, top, right, bottom } = $('.tools').getBoundingClientRect();
     corner = [left - 8, top - 4, right + 8, bottom + 4];
     words = [...document.querySelectorAll('[data-words]')]
       .filter((element) => !element.hidden && element.textContent)
@@ -355,7 +377,7 @@ function openPanel(panel, button) {
 makeSearch($('#find'), { stops, choose: (stop) => choose(stop, true) });
 fillFacts($('#facts'), network, COUNT);
 
-const KINDS = [['Oggi', () => today], ['Feriale', () => nextOf('S')], ['Sabato', () => nextOf('Aa')], ['Domenica o festa', () => nextOf('D')], ['Feriale senza scuola', () => nextOf('V')]];
+const KINDS = [['Oggi', today], ['Feriale', () => nextOf('S')], ['Sabato', () => nextOf('Aa')], ['Domenica o festa', () => nextOf('D')], ['Feriale senza scuola', () => nextOf('V')]];
 const picker = $('#when input');
 Object.assign(picker, { min: network.first, max: toISO(dateOf(lastDay)) });
 $('#when').addEventListener('toggle', ({ newState }) => {
@@ -384,6 +406,7 @@ picker.addEventListener('change', () => {
 
 function setDay(day) {
   state.day = day;
+  state.live = aside.live = false;
   compute(true);
   loadDay();
   write();
@@ -405,12 +428,46 @@ async function loadDay() {
   tick();
 }
 
+/** How far you want to go: from the line at the bottom, or from the sentence. */
+function setLimit(step) {
+  if (step === state.limit) return;
+  state.limit = step;
+  markLegend();
+  if (state.mode === 'tempo') frameTime();
+  write();
+  awake = true;
+}
+$('#long').addEventListener('toggle', ({ newState }) => {
+  if (newState !== 'open') return;
+  $('#long .kinds').replaceChildren(
+    ...STEPS.map((step) => {
+      const button = document.createElement('button');
+      const note = document.createElement('span');
+      note.textContent = text.count(Math.max(0, within(step) - 1)).slice(0, -1);
+      button.type = 'button';
+      button.ariaPressed = step === state.limit;
+      button.append(`${step} minuti`, note);
+      button.addEventListener('click', () => {
+        $('#long').hidePopover();
+        setLimit(step);
+      });
+      return button;
+    }),
+  );
+});
+
 const legend = $('#legend');
+function markLegend() {
+  [...legend.querySelectorAll('button')].forEach((button, i) => {
+    button.ariaPressed = STEPS[i] === state.limit;
+    button.className = STEPS[i] > state.limit ? 'past' : '';
+  });
+}
 function drawLegend() {
-  const { mode, limit } = state;
-  legend.hidden = mode === 'giornata';
+  const { mode } = state;
+  $('#reach').hidden = mode === 'giornata';
+  $('#ask').textContent = mode === 'casa' ? 'A che ora passa l’ultimo per casa' : mode === 'incontro' ? 'Quanto tempo avete?' : 'Quanto tempo hai?';
   if (mode === 'casa') {
-    legend.ariaLabel = 'Ora dell’ultimo autobus per casa';
     legend.replaceChildren(
       ...['prima', '21', '22', '23', '0', 'dopo l’1'].map((label, i) => {
         const piece = document.createElement('span');
@@ -422,49 +479,80 @@ function drawLegend() {
     );
     return;
   }
-  legend.ariaLabel = 'Minuti di viaggio';
   legend.replaceChildren(
     ...STEPS.map((step, i) => {
       const button = document.createElement('button');
+      const label = document.createElement('span');
+      label.textContent = i === STEPS.length - 1 ? `${step} min` : step;
       button.type = 'button';
-      button.textContent = i === STEPS.length - 1 ? `${step} min` : step;
-      button.style.cssText = `--c:var(--c${i});flex:${step - (STEPS[i - 1] ?? 0) + 6}`;
-      button.ariaPressed = step === limit;
+      button.append(label);
+      button.style.cssText = `--c:var(--c${i});flex:${step - (STEPS[i - 1] ?? 0) + 6};z-index:${STEPS.length - i}`;
       button.ariaLabel = `Entro ${step} minuti`;
-      button.className = step > limit ? 'past' : '';
-      button.addEventListener('click', () => {
-        state.limit = step;
-        drawLegend();
-        legend.children[i].focus();
-        if (state.mode === 'tempo') frameTime();
-        write();
-        awake = true;
-      });
+      button.addEventListener('click', () => setLimit(step));
       return button;
     }),
   );
+  markLegend();
 }
+// The stops of the line can be clicked, or you can slide along it.
+let slid = 0;
+legend.addEventListener('pointerdown', (event) => (slid = event.clientX));
+legend.addEventListener('pointermove', (event) => {
+  const buttons = [...legend.querySelectorAll('button')];
+  if (!event.buttons || !buttons.length) return;
+  if (!legend.hasPointerCapture(event.pointerId)) {
+    if (Math.abs(event.clientX - slid) < 5) return;
+    legend.setPointerCapture(event.pointerId);
+  }
+  const far = buttons.map((button) => Math.abs(button.getBoundingClientRect().right - 8 - event.clientX));
+  setLimit(STEPS[far.indexOf(Math.min(...far))]);
+});
 
 // ---- Time ----
 
 let playing = false;
 const strip = makeStrip($('#strip .day'), {
   grab: () => play(false),
-  change: (time) => setTime(time),
+  change(time) {
+    state.live = false;
+    setTime(time);
+  },
 });
 function setTime(time) {
+  const midnight = state.time < 86_400 !== time < 86_400;
   state.time = time;
   strip.time = time;
   awake = true;
   if (state.mode === 'arrivo' || state.mode === 'tempo' || state.mode === 'incontro') compute(false);
   tick();
-  if (!playing) write();
+  if (!playing || midnight) write();
 }
+/** While nobody touches the hour, it is the one on the wall: a new light every minute, buses that move every second. */
+function keepUp() {
+  if (!state.live || document.hidden) return;
+  const { day, time } = present();
+  if (day > lastDay) return;
+  const same = day === state.day;
+  if (same && state.mode !== 'giornata' && Math.floor(time / 60) === Math.floor(state.time / 60)) return;
+  state.day = day;
+  setTime(time);
+  if (same) return;
+  compute(false);
+  loadDay();
+}
+$('#now').addEventListener('click', () => {
+  play(false);
+  state.live = true;
+  keepUp();
+  write();
+  $('.pole').focus({ preventScroll: true });
+});
 /** Sixty seconds for a day of buses; the other views go slower, to give time to look. */
 const pace = () => (state.mode === 'giornata' ? 1440 : state.mode === 'casa' ? 1100 : 900);
 function play(on) {
   if (playing === on) return;
   playing = on;
+  if (on) state.live = false;
   if (on && state.time >= ENDS - 120) setTime(state.mode === 'casa' ? 20 * 3600 : BEGINS);
   $('#play').ariaPressed = on;
   $('#play').ariaLabel = on ? 'Ferma il tempo' : 'Fai scorrere il tempo';
@@ -483,8 +571,10 @@ function setMode(mode, first) {
   const previous = state.mode;
   if (mode === previous && !first) return;
   play(false);
-  kept[clockOf(previous)] = state.time;
-  if (!first) state.time = kept[clockOf(mode)];
+  if ((mode === 'giornata') !== (previous === 'giornata')) {
+    [state.time, state.live, aside] = [aside.time, aside.live, { time: state.time, live: state.live }];
+    if (state.live) Object.assign(state, present());
+  }
   state.mode = mode;
   state.target = -1;
   if (mode !== 'arrivo') state.pinned = true;
@@ -506,7 +596,7 @@ function setMode(mode, first) {
     light.minutes.fill(NEVER);
     film.forget();
     if (!film.ready) painter.times.fill(-1e7), painter.changed('times');
-    loadDay().then(() => state.mode === 'giornata' && !still.matches && play(true));
+    loadDay().then(() => state.mode === 'giornata' && !still.matches && !state.live && play(true));
   } else if (previous === 'giornata' && !first) {
     // The film wrote on the same roads: wipe them before the light comes back.
     painter.times.fill(NEVER);
@@ -574,20 +664,21 @@ function toggle(stop) {
 
 const view = { width: 0, height: 0, narrow: false, free: { width: 0, height: 0 } };
 const pointer = { x: -999, y: -999, on: false };
-const lens = { x: 0, y: 0, power: 0 };
 let awake = true;
 
 const camera = makeCamera(canvas, {
   tap(event) {
     const mouse = event.pointerType === 'mouse';
-    const stop = nearest(event.clientX, event.clientY, mouse ? 34 : 46);
+    if (overWords(event.clientX, event.clientY)) return;
+    const stop = nearest(event.clientX, event.clientY, mouse ? touchable() : 32);
     if (state.mode === 'giornata') {
       state.target = state.hovered = stop;
       askBoard();
     } else if (state.mode === 'incontro') {
       if (stop >= 0) toggle(stop);
-    } else if (stop < 0) release();
-    else if (!mouse && (state.pinned || state.mode !== 'arrivo') && stop !== state.stop) {
+    } else if (stop < 0) {
+      if (!mouse) release();
+    } else if (!mouse && (state.pinned || state.mode !== 'arrivo') && stop !== state.stop) {
       state.target = stop;
       route();
       write();
@@ -625,52 +716,30 @@ canvas.addEventListener('pointerleave', () => {
   awake = true;
 });
 
-/** The same bend as in the shaders, to know what is under the mouse. */
-function project(mx, my) {
-  let px = camera.centre.x + (mx - camera.now.x) * camera.now.scale;
-  let py = camera.centre.y - (my - camera.now.y) * camera.now.scale;
-  if (lens.power > 0) {
-    const dx = px - lens.x, dy = py - lens.y;
-    const far = Math.hypot(dx, dy) / lens.radius;
-    if (far < 1) {
-      const zoom = (lens.power + 1) / (lens.power * far + 1);
-      px = lens.x + dx * zoom;
-      py = lens.y + dy * zoom;
-    }
-  }
-  return [px, py];
-}
+/** Radius in pixels of a stop of weight 1. */
+const dotSize = () => (state.mode === 'giornata' ? 0.7 : 1) * clamp(1.45 * (camera.now.scale / 0.03) ** 0.42, 0.75, 7);
+/** The mouse chooses the source by itself, until a click holds one. */
+const exploring = () => state.mode === 'arrivo' && !state.pinned;
+/** How many pixels around a stop belong to it. Few, once you have chosen: there must be room to rest the mouse. */
+const touchable = () => (exploring() ? 10 : 6);
+/** Over the words the map underneath is asleep. */
+const overWords = (x, y) => words.some(([left, top, right, bottom]) => x > left - 14 && x < right + 14 && y > top - 10 && y < bottom + 10);
+/** The stop closest to a point, no further than `most` pixels from its edge. */
 function nearest(px, py, most) {
   let best = -1;
-  const hidden = state.mode === 'tempo';
+  const hidden = state.mode === 'tempo', dot = dotSize();
   for (let i = 0; i < COUNT; i++) {
     if (hidden && light.minutes[i] >= NEVER) continue;
-    const [x, y] = project(stage.x[i], stage.y[i]);
-    const far = Math.hypot(x - px, y - py) - weight[i];
+    const [x, y] = camera.toScreen(stage.x[i], stage.y[i]);
+    const far = Math.hypot(x - px, y - py) - dot * weight[i];
     if (far < most) [most, best] = [far, i];
   }
   return best;
 }
-/** Spreads crowded stops under the mouse, and stays put while you choose. Closer up it isn't needed. */
-function bend(seconds) {
-  const wide = (lens.radius = Math.min(view.height * 0.17, 170));
-  const room = 250 * camera.now.scale; // Pixels between a stop and the next, in town.
-  const strength = clamp(15 / room - 0.75, 0, 3);
-  const wanted = pointer.on && !camera.dragging && state.mode !== 'tempo' ? strength : 0;
-  if (wanted && lens.power < 0.02) Object.assign(lens, { x: pointer.x, y: pointer.y });
-  const reach = Math.hypot(pointer.x - lens.x, pointer.y - lens.y);
-  if (wanted && reach > wide * 0.4) {
-    const pull = (reach - wide * 0.4) / reach;
-    lens.x += (pointer.x - lens.x) * pull;
-    lens.y += (pointer.y - lens.y) * pull;
-  }
-  lens.power += (wanted - lens.power) * Math.min(1, seconds * 9);
-  if (lens.power < 0.004) lens.power = 0;
-  return Math.abs(wanted - lens.power) > 0.01;
-}
-let looked = '';
+let under = -1, since = 0; // What the mouse is on, and since when.
+/** What the mouse points at. Returns whether it is still making up its mind. */
 function look() {
-  if (touch.matches) return;
+  if (touch.matches) return false;
   if (!pointer.on || camera.dragging) {
     if (!pointer.on && state.hovered >= 0) {
       state.hovered = -1;
@@ -680,23 +749,27 @@ function look() {
         write();
       }
     }
-    return;
+    return false;
   }
-  const hovered = nearest(pointer.x, pointer.y, 34);
+  const hovered = overWords(pointer.x, pointer.y) ? -1 : nearest(pointer.x, pointer.y, touchable());
   canvas.classList.toggle('over', hovered >= 0);
-  if (hovered === state.hovered) return;
+  if (hovered !== under) [under, since] = [hovered, performance.now()];
+  if (hovered === state.hovered) return false;
+  // Once you have chosen, crossing a stop on the way elsewhere changes nothing: you have to rest on it.
+  if (!exploring() && performance.now() - since < 90) return true;
   state.hovered = hovered;
-  if (state.mode === 'arrivo' && !state.pinned) {
-    if (hovered < 0 || hovered === state.stop) return;
+  if (exploring()) {
+    if (hovered < 0 || hovered === state.stop) return false;
     state.stop = hovered;
     compute(true);
     write();
-    return;
+    return false;
   }
   state.target = hovered === state.stop && state.mode !== 'incontro' ? -1 : hovered;
   if (state.mode === 'giornata') askBoard();
   else route();
   write();
+  return false;
 }
 
 // ---- The sign ----
@@ -722,8 +795,8 @@ function placeSign() {
   // On a small page the words already say all there is on the sign.
   const inTheWay = (mode === 'tempo' && target < 0 && state.hovered !== stop) || (view.narrow && shown);
   if (at < 0 || inTheWay || camera.dragging) return (sign.hidden = true);
-  const [x, y] = project(stage.x[at], stage.y[at]);
-  if (x < 0 || y < 0 || x > view.width || y > view.height) return (sign.hidden = true);
+  const [x, y] = camera.toScreen(stage.x[at], stage.y[at]);
+  if (x < 0 || y < 0 || x > view.width || y > view.height || overWords(x, y)) return (sign.hidden = true);
   let note = '', next = [];
   if (mode === 'giornata') next = board.stop === at ? board.next.filter(({ leaves }) => leaves >= time) : [];
   else if (mode === 'casa') {
@@ -736,9 +809,12 @@ function placeSign() {
   text.sign(at, note, playing && mode !== 'giornata' ? [] : next);
   const { offsetWidth: wide, offsetHeight: tall } = sign;
   const pole = 30;
-  const below = y < tall + pole + 8 || words.some(([l, t, r, b]) => b < view.height * 0.7 && x - 40 < r && x + wide * 0.8 > l && y - pole - tall < b && y > t);
   const left = clamp(x - wide * 0.24, 8, view.width - wide - 8);
+  // Above the stop, or below, but never on the words.
+  const fits = (top) => top > 8 && top + tall < view.height - 8 && ![...words, corner].some(([l, t, r, b]) => left - 8 < r && left + wide + 8 > l && top - 8 < b && top + tall + 8 > t);
+  const below = !fits(y - pole - tall);
   const top = below ? y + pole : y - pole - tall;
+  if (below && !fits(top)) return (sign.hidden = true);
   sign.classList.toggle('below', below);
   sign.style.setProperty('--pole', `${clamp(x - left, 8, wide - 8)}px`);
   sign.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
@@ -819,7 +895,6 @@ function draw(colours) {
     {
       camera: [camera.now.x, camera.now.y, scale],
       centre: [camera.centre.x, camera.centre.y],
-      lens: [lens.x, lens.y, lens.radius, lens.power],
       ramp: (mode === 'giornata' ? [colours.trail, ...colours.ramp.slice(1)] : colours.ramp).flat(),
       breaks: home ? HOME_BREAKS : STEPS.slice(0, 5),
       kind: mode === 'giornata' ? 1 : 0,
@@ -838,7 +913,7 @@ function draw(colours) {
       thin: clamp(0.5 * (scale / 0.03) ** 0.35, 0.42, 2),
       thick: clamp((mode === 'giornata' ? 0.95 : 1.15) * (scale / 0.03) ** 0.42, 0.7, 6),
       pathThick: clamp(2.6 * (scale / 0.03) ** 0.3, 2, 7),
-      dot_: (mode === 'giornata' ? 0.7 : 1) * clamp(1.45 * (scale / 0.03) ** 0.42, 0.75, 7),
+      dot_: dotSize(),
       grown,
       words: [...words.flat(), ...Array(24)].slice(0, 24).map((v) => v ?? 0),
     },
@@ -846,7 +921,7 @@ function draw(colours) {
     markCount,
   );
   names.draw({
-    project,
+    project: camera.toScreen,
     stage,
     scale,
     colours,
@@ -896,8 +971,7 @@ function frame(seconds) {
     painter.changed('places');
     busy = true;
   }
-  busy = bend(seconds) || busy;
-  look();
+  busy = look() || busy;
   const { colours, busy: dusk } = dress(seconds);
   placeSign();
   draw(colours);
@@ -942,6 +1016,8 @@ document.fonts.ready.then(() => {
 await opened;
 setMode(state.mode, true);
 loadDay();
+setInterval(keepUp, 1000);
+document.addEventListener('visibilitychange', keepUp);
 
 // For the console, and for test/fluidity.mjs.
 globalThis.fermate = { state, pulse, camera, light, stops };

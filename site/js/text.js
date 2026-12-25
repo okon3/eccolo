@@ -38,6 +38,7 @@ export function makeText({ stops, lines, act }) {
   const parts = {
     stop: (stop) => choice(stops.name(stop), act.find),
     day: (date) => choice(dayName(date), act.when),
+    long: (limit) => choice(`${limit} minuti`, act.long),
     live(name) {
       live[name] = element('span', { className: 'live' });
       return live[name];
@@ -45,8 +46,8 @@ export function makeText({ stops, lines, act }) {
   };
 
   const sentences = {
-    arrivo: (s) => ['Da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), ', in ', minutes(s.limit), ' arrivi a ', parts.live('count')],
-    tempo: (s) => ['La città a ', minutes(s.limit), ' da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), '. Più lontano vuol dire più tempo.'],
+    arrivo: (s) => ['Da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), ', in ', parts.long(s.limit), ' arrivi a ', parts.live('count')],
+    tempo: (s) => ['La città a ', parts.long(s.limit), ' da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), '. Più lontano vuol dire più tempo.'],
     incontro: (s) =>
       s.sources.length < 2
         ? ['Una persona parte da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), '. E l’altra?']

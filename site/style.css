@@ -330,25 +330,52 @@ footer {
   justify-content: space-between;
   align-items: flex-end;
   gap: 1rem;
-  margin-bottom: 2.3rem;
+  margin-bottom: 2.6rem;
   pointer-events: none !important;
 }
 .above > * {
   pointer-events: auto;
 }
+#reach {
+  width: min(32rem, 100%);
+}
+#ask {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
 #legend {
   display: flex;
-  width: min(30rem, 100%);
+  padding-right: 1.6rem;
+  touch-action: none;
 }
 #legend button,
 #legend .piece {
   position: relative;
+  height: 3.1rem;
   padding: 1.35rem 0 0;
   border: 0;
   background: none;
   font-weight: 600;
-  text-align: right;
   font-variant-numeric: tabular-nums;
+}
+/* Its minutes, under the stop: something to press. */
+#legend button span {
+  position: absolute;
+  top: 1.4rem;
+  right: 8px;
+  padding: 0.12rem 0.5rem 0.2rem;
+  border-radius: 5px;
+  background: var(--wash);
+  white-space: nowrap;
+  transform: translateX(50%);
+}
+#legend button:hover span {
+  background: color-mix(in oklab, var(--ink) 26%, var(--ground));
+}
+#legend button[aria-pressed='true'] span {
+  color: var(--ground);
+  background: var(--ink);
 }
 #legend button::before,
 #legend .piece::before {
@@ -376,17 +403,23 @@ footer {
   background: var(--ink);
   border-color: var(--ink);
 }
-#legend button[aria-pressed='true'] {
-  font-weight: 800;
-}
 #legend .past::before {
   opacity: 0.3;
 }
 #legend .piece {
   text-align: left;
+  white-space: nowrap;
+}
+#legend:has(.piece) {
+  padding-right: 0;
+}
+.tools {
+  display: flex;
+  gap: 1.2rem;
+  align-items: center;
+  margin-left: auto;
 }
 #about {
-  margin-left: auto;
   padding: 0;
   border: 0;
   background: none;
@@ -525,6 +558,9 @@ footer {
   display: grid;
   margin: -0.4rem -0.5rem 0.8rem;
 }
+.kinds:last-child {
+  margin-bottom: -0.4rem;
+}
 .kinds button {
   display: flex;
   justify-content: space-between;
@@ -610,14 +646,29 @@ footer {
     gap: 0.2rem;
   }
   .above {
-    margin-bottom: 2rem;
+    margin-bottom: 2.3rem;
     flex-direction: column-reverse;
     align-items: stretch;
     gap: 0.5rem;
   }
+  .tools {
+    justify-content: space-between;
+    width: 100%;
+    min-height: 2.1rem;
+  }
+  #now {
+    padding: 0.25rem 0.7rem 0.32rem;
+  }
   #about {
-    align-self: flex-end;
+    margin-left: auto;
     font-size: 0.86rem;
+  }
+  #ask {
+    margin-bottom: 0.1rem;
+    font-size: 1rem;
+  }
+  #legend button span {
+    padding: 0.1rem 0.42rem 0.16rem;
   }
   #strip {
     gap: 0.7rem;

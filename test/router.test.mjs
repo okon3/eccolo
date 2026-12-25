@@ -53,6 +53,15 @@ test('waiting for the bus counts, and a missed bus is missed', () => {
   assert.equal(minute(router, 1, A, '8:00', C), Infinity);
 });
 
+test('while the day plays, the hour falls between one second and the next', () => {
+  const router = network([[1, [A, B, C], ['8:10', '8:15', '8:20'], [0]]]);
+  const time = seconds('8:00') + 0.4;
+  assert.ok(Math.abs(router.reach(0, A, time).minutes[C] - 20) < 0.02);
+  assert.ok(Math.abs(router.meet(0, [A, B], time).minutes[C] - 20) < 0.02);
+  assert.equal(router.journey(0, A, time, C)?.arrives, seconds('8:20'));
+  assert.equal(router.board(0, A, time).next.length, 1);
+});
+
 test('changing takes a minute on the spot, and the walk when the stop is another', () => {
   const tight = network([[1, [A, B, C], ['8:00', '8:05', '8:10'], [0]], [2, [C, D], ['8:10', '8:14'], [0]]]);
   assert.equal(minute(tight, 0, A, '8:00', D), Infinity);
