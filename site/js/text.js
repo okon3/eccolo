@@ -124,7 +124,7 @@ export function makeText({ stops, lines, act }) {
             'li',
             {},
             element('span', { className: 'who' }, 'Da ', stops.name(stop)),
-            element('span', { className: 'how' }, Number.isFinite(long) ? (long < 0.5 ? 'già qui' : minutes(long)) : 'non ci arriva', ...rides.map((ride) => plate(ride.line)), journey && !rides.length && long >= 0.5 ? 'a piedi' : ''),
+            element('span', { className: 'how' }, Number.isFinite(long) ? (long < 0.5 ? 'già qui' : minutes(long)) : 'non ci arriva', ...rides.map((ride) => plate(ride.line)), journey && !rides.length && long >= 0.5 ? element('span', { className: 'walk' }, 'a piedi') : ''),
             remove ? element('button', { type: 'button', className: 'remove', ariaLabel: `Togli ${stops.name(stop)}`, onclick: () => act.remove(stop) }, 'Togli') : null,
           ),
         );

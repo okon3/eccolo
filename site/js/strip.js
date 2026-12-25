@@ -59,6 +59,7 @@ export function makeStrip(element, { change, grab }) {
     choose(event);
     pole.focus({ preventScroll: true });
   });
+  element.addEventListener('mousedown', (event) => event.preventDefault()); // Or the focus would leave the pole, and the arrows with it.
   element.addEventListener('pointermove', (event) => element.hasPointerCapture(event.pointerId) && choose(event));
   pole.addEventListener('keydown', (event) => {
     const step = { ArrowLeft: -300, ArrowDown: -300, ArrowRight: 300, ArrowUp: 300, PageUp: 3600, PageDown: -3600 }[event.key];

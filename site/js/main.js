@@ -216,9 +216,9 @@ function compute(restart, ripple = restart) {
     lightQuestion.ask('meet', { day, stops: sources(), time }, (result) => {
       light.result = { ...result, sources: sources() };
       shine(result, restart);
-      if (restart) gather();
       write();
       route();
+      if (restart) measureWords(true);
     });
   } else {
     // The last bus home doesn't depend on the hour: the hour only says who is still in time.
@@ -340,9 +340,13 @@ function tick() {
 }
 
 new ResizeObserver(() => measureWords()).observe($('#say')); // A number may push the sentence onto one more line.
+// The words above end where those below begin.
+new ResizeObserver(([{ target }]) => document.documentElement.style.setProperty('--foot', `${target.offsetHeight}px`)).observe($('footer'));
+new ResizeObserver(() => measureWords()).observe($('#steps')); // It has less room than it needs, or more than before.
 let words = []; // Where there is text, in pixels: the map steps back.
 let corner = [0, 0, 0, 0]; // The buttons on the right: only names and signs step back from them.
-function measureWords() {
+/** `regroup`: then bring everybody onto the part of the map that the words leave free. */
+function measureWords(regroup = false) {
   requestAnimationFrame(() => {
     const { left, top, right, bottom } = $('.tools').getBoundingClientRect();
     corner = [left - 8, top - 4, right + 8, bottom + 4];
@@ -352,7 +356,7 @@ function measureWords() {
         const range = document.createRange();
         range.selectNodeContents(element);
         const box = range.getBoundingClientRect();
-        return [box.left, box.top, box.right, box.bottom];
+        return [box.left, box.top, box.right, Math.min(box.bottom, element.getBoundingClientRect().bottom)]; // A long journey scrolls.
       })
       .filter(([left, , right]) => right > left);
     if (view.narrow) {
@@ -363,7 +367,8 @@ function measureWords() {
     } else words = [...words.slice(0, 5), [0, $('#strip').getBoundingClientRect().top - 8, view.width, view.height + 60]];
     awake = true;
     // On a small page the words may have covered the two ends of the journey.
-    if (touch.matches && shown && state.target >= 0 && state.mode !== 'tempo') gather([...(state.mode === 'incontro' ? sources() : [state.stop]), shown.to]);
+    if (regroup && state.mode === 'incontro') gather();
+    else if (touch.matches && shown && state.target >= 0 && state.mode !== 'tempo') gather([...(state.mode === 'incontro' ? sources() : [state.stop]), shown.to]);
   });
 }
 
@@ -380,7 +385,7 @@ fillFacts($('#facts'), network, COUNT);
 const KINDS = [['Oggi', today], ['Feriale', () => nextOf('S')], ['Sabato', () => nextOf('Aa')], ['Domenica o festa', () => nextOf('D')], ['Feriale senza scuola', () => nextOf('V')]];
 const picker = $('#when input');
 Object.assign(picker, { min: network.first, max: toISO(dateOf(lastDay)) });
-$('#when').addEventListener('toggle', ({ newState }) => {
+$('#when').addEventListener('beforetoggle', ({ newState }) => {
   if (newState !== 'open') return;
   picker.value = toISO(dateOf(state.day));
   $('#when .kinds').replaceChildren(
@@ -437,7 +442,7 @@ function setLimit(step) {
   write();
   awake = true;
 }
-$('#long').addEventListener('toggle', ({ newState }) => {
+$('#long').addEventListener('beforetoggle', ({ newState }) => {
   if (newState !== 'open') return;
   $('#long .kinds').replaceChildren(
     ...STEPS.map((step) => {
@@ -638,7 +643,11 @@ function choose(stop, travel) {
 }
 /** Moves the camera only if somebody, or the place to meet, is off the page. */
 function gather(all = [...sources(), ...(light.result.best >= 0 && state.others.length ? [light.result.best] : [])]) {
-  const box = { left: view.narrow ? 12 : view.width - view.free.width, right: view.width - 20, top: view.narrow ? (words[0]?.[3] ?? 150) + 50 : 40, bottom: view.narrow ? (words[1]?.[1] ?? view.height - 150) - 10 : view.height - 130 };
+  const left = view.narrow ? 12 : view.width - view.free.width;
+  // Under whatever is written across the top, above the buttons.
+  const above = words.filter(([, top, right, bottom]) => right > left && (top + bottom) / 2 < view.height * 0.4).map((box) => box[3]);
+  const below = view.narrow ? words[1]?.[1] ?? view.height - 150 : Math.min(corner[1] || view.height, view.height - 120);
+  const box = { left, right: view.width - 20, top: Math.max(26, ...above) + 14, bottom: below - 12 };
   const inside = ([x, y]) => x > box.left && x < box.right && y > box.top && y < box.bottom;
   const where = (stop) => [camera.centre.x + (stops.x[stop] - camera.goal.x) * camera.goal.scale, camera.centre.y - (stops.y[stop] - camera.goal.y) * camera.goal.scale];
   if (all.every((stop) => inside(where(stop)))) return;
@@ -706,6 +715,8 @@ addEventListener('keydown', (event) => {
   event.preventDefault();
   awake = true;
 });
+// These slide under the finger by themselves. If the browser thinks it is scrolling, after a quick swipe it swallows the next tap, wherever it is.
+for (const element of [canvas, legend, $('#strip .day')]) element.addEventListener('touchmove', (event) => event.preventDefault(), { passive: false });
 canvas.addEventListener('pointermove', (event) => {
   if (event.pointerType !== 'mouse') return;
   Object.assign(pointer, { x: event.clientX, y: event.clientY, on: true });
@@ -809,12 +820,13 @@ function placeSign() {
   text.sign(at, note, playing && mode !== 'giornata' ? [] : next);
   const { offsetWidth: wide, offsetHeight: tall } = sign;
   const pole = 30;
-  const left = clamp(x - wide * 0.24, 8, view.width - wide - 8);
-  // Above the stop, or below, but never on the words.
-  const fits = (top) => top > 8 && top + tall < view.height - 8 && ![...words, corner].some(([l, t, r, b]) => left - 8 < r && left + wide + 8 > l && top - 8 < b && top + tall + 8 > t);
-  const below = !fits(y - pole - tall);
-  const top = below ? y + pole : y - pole - tall;
-  if (below && !fits(top)) return (sign.hidden = true);
+  // Above the stop or below it, more to the right or to the left, but never on the words.
+  const taken = [...words, corner];
+  const fits = ([left, top]) => top > 8 && top + tall < view.height - 8 && !taken.some(([l, t, r, b]) => left - 8 < r && left + wide + 8 > l && top - 8 < b && top + tall + 8 > t);
+  const place = [y - pole - tall, y + pole].flatMap((top) => [0.24, 0.07, 0.93].map((part) => [clamp(x - wide * part, 8, view.width - wide - 8), top])).find(fits);
+  if (!place) return (sign.hidden = true);
+  const [left, top] = place;
+  const below = top > y;
   sign.classList.toggle('below', below);
   sign.style.setProperty('--pole', `${clamp(x - left, 8, wide - 8)}px`);
   sign.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
@@ -992,7 +1004,7 @@ function resize() {
     view.free = { width: width - 24, height: above - top };
     Object.assign(camera.centre, { x: width / 2, y: top + (above - top) / 2 });
   } else {
-    const left = Math.min(27 * 16, width * 0.34) + 40;
+    const left = Math.min(27 * 16, width * 0.4) + 40;
     view.free = { width: width - left - 20, height: height - 130 };
     Object.assign(camera.centre, { x: left + (width - left) / 2, y: 12 + (height - 130) / 2 });
   }
@@ -1018,9 +1030,10 @@ setMode(state.mode, true);
 loadDay();
 setInterval(keepUp, 1000);
 document.addEventListener('visibilitychange', keepUp);
+addEventListener('hashchange', () => location.reload()); // Somebody's link, pasted where the page was already open.
 
-// For the console, and for test/fluidity.mjs.
-globalThis.fermate = { state, pulse, camera, light, stops };
+// For the console, and for the tests in a browser.
+globalThis.fermate = { state, pulse, camera, light, stops, stage };
 let last = performance.now();
 requestAnimationFrame(function tickTock(now) {
   const seconds = Math.min((now - last) / 1000, 1 / 24);

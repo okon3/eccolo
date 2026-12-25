@@ -63,16 +63,21 @@ export function makeSearch(panel, { stops, choose }) {
   input.addEventListener('input', look);
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') take(active);
-    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    else if (event.key === 'Escape') {
+      // Browsers empty the field first, and close at the second press.
+      event.preventDefault();
+      event.stopPropagation();
+      panel.hidePopover();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       active = (active + (event.key === 'ArrowDown' ? 1 : -1) + found.length) % (found.length || 1);
       mark();
     }
   });
-  panel.addEventListener('toggle', (event) => {
+  panel.addEventListener('beforetoggle', (event) => {
     if (event.newState !== 'open') return;
     input.value = '';
     look();
-    input.focus();
   });
+  panel.addEventListener('toggle', (event) => event.newState === 'open' && input.focus());
 }

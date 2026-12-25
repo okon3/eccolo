@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node tools/serve.mjs",
     "dati": "node tools/fetch-data.mjs && node tools/build-data.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "prova": "node --test test/e2e.mjs"
   }
 }

@@ -124,12 +124,18 @@ nav button[aria-pressed='true'] {
 
 main {
   top: calc(var(--edge) + 4.1rem);
+  bottom: calc(var(--foot, 11rem) + 1.6rem);
 }
 #say {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.9rem;
-  justify-items: start;
-  width: min(27rem, 34vw);
+  align-items: flex-start;
+  width: min(27rem, 40vw);
+  max-height: 100%;
+}
+#say > * {
+  flex: none;
 }
 h1 {
   margin: 0;
@@ -182,10 +188,23 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
-#steps {
+#say #steps {
   display: grid;
   gap: 0.55rem;
   justify-items: start;
+  align-content: start;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.8rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--quiet) transparent;
+}
+/* With a mouse the steps last as long as you point at the map: they have to fit without scrolling. */
+@media (hover: none) {
+  #steps {
+    pointer-events: auto;
+  }
 }
 #steps h2 {
   margin: 0;
@@ -417,6 +436,7 @@ footer {
   display: flex;
   gap: 1.2rem;
   align-items: center;
+  min-height: 2.4rem; /* As tall as "Torna ad adesso", which comes and goes: the rest must not move. */
   margin-left: auto;
 }
 #about {
@@ -635,9 +655,10 @@ footer {
     font-size: 0.94rem;
     line-height: 1.32;
   }
-  #steps {
+  #say #steps {
     font-size: 0.95rem;
     gap: 0.35rem;
+    max-height: min(32vh, 100vh - 30rem); /* Some map must remain. */
   }
   #steps h2 {
     font-size: 1rem;
@@ -687,9 +708,49 @@ footer {
     inset: auto var(--edge) var(--edge) auto;
   }
 }
-@media (max-height: 34rem) {
-  #hint {
+/* On a low page the journey takes the place of the advice. */
+@media (max-height: 52rem) {
+  #say:has(#steps:not([hidden])) #hint {
     display: none;
+  }
+}
+@media (min-width: 52rem) and (max-height: 47rem) {
+  h1 {
+    font-size: 1.65rem;
+  }
+  #say {
+    gap: 0.6rem;
+  }
+  #steps ol {
+    gap: 0.28rem;
+  }
+}
+/* A phone on its side: the minutes stay in the sentence, the buttons move to the right of the journey. */
+@media (max-height: 34rem) {
+  #hint,
+  #reach {
+    display: none;
+  }
+  header {
+    top: 0.6rem;
+  }
+  main {
+    top: 3.4rem;
+    bottom: calc(var(--foot, 5rem) + 2.8rem);
+  }
+  #say {
+    width: auto;
+    gap: 0.5rem;
+  }
+  #say #steps {
+    max-width: 21.5rem;
+    max-height: none;
+  }
+  .above {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    margin-bottom: 2.4rem;
   }
   h1 {
     font-size: 1.15rem;

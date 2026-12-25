@@ -1,0 +1,652 @@
+// Everything the site does, tried in a real browser: npm run prova
+// What the page says is compared with the same router run here, on the same timetable.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { openChrome, pause } from './chrome.mjs';
+import { openNetwork } from './network.mjs';
+
+const PORT = 4391, SITE = `http://localhost:${PORT}/`;
+const STEPS = [10, 20, 30, 45, 60, 90];
+const { network, router, stop: stopOf, name: nameOf } = await openNetwork();
+const count = network.stops.x.length;
+const iso = (day) => new Date(Date.parse(network.first) + day * 86_400_000).toISOString().slice(0, 10);
+const school = network.kinds.indexOf('S');
+const said = (iso_) => new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso_));
+const clock = (seconds) => `${Math.floor(seconds / 3600 + 1e-9) % 24}:${String(Math.floor(seconds / 60 + 1e-6) % 60).padStart(2, '0')}`;
+const HOUR = 8.5 * 3600;
+const hash = (parts) => `#${Object.entries({ vista: 'arrivo', giorno: iso(school), ora: '8:30', entro: 45, ...parts }).filter(([, value]) => value !== undefined).map((part) => part.join('=')).join('&')}`;
+
+/** How many stops the sentence should count. */
+const within = (stop, limit, time = HOUR, day = school) => router.reach(day, stop, time).minutes.reduce((sum, minutes) => sum + (minutes <= limit), 0) - 1;
+const digits = (text) => Number(text.replaceAll('.', ''));
+
+// What the tests need to know about the page.
+const HELP = `globalThis.prova = {
+  text: (selector) => (document.querySelector(selector)?.checkVisibility() ? document.querySelector(selector).innerText.replace(/\\s+/g, ' ').trim() : ''),
+  title: () => document.querySelector('h1').textContent.trim(),
+  at: (i) => fermate.camera.toScreen(fermate.stage.x[i], fermate.stage.y[i]).map(Math.round),
+  middle(selector, n = 0) { const box = document.querySelectorAll(selector)[n].getClientRects()[0]; return [box.left + box.width / 2, box.top + box.height / 2]; },
+  // Stops that can be pointed at without doubt: on the free part of the map, with nobody else around.
+  pick(gap = 8, reachable = true) {
+    const { stops, light, state, stage } = fermate, out = [];
+    const boxes = [...document.querySelectorAll('[data-words], .tools, #strip')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect());
+    const all = [...Array(stops.count).keys()].map((i) => prova.at(i));
+    for (let i = 0; i < stops.count; i++) {
+      const [x, y] = all[i];
+      if (x < 20 || y < 20 || x > innerWidth - 20 || y > innerHeight - 20 || i === state.stop || state.others.includes(i)) continue;
+      if (reachable && !(light.minutes[i] > 5 && light.minutes[i] < 80)) continue;
+      if (boxes.some((b) => x > b.left - 30 && x < b.right + 30 && y > b.top - 30 && y < b.bottom + 30)) continue;
+      if (all.some(([a, b], j) => j !== i && Math.hypot(a - x, b - y) < gap)) continue;
+      out.push(i);
+    }
+    return out;
+  },
+  settled: () => { const { now, goal } = fermate.camera; return Math.abs(now.scale / goal.scale - 1) < 1e-3 && Math.hypot(now.x - goal.x, now.y - goal.y) * now.scale < 0.5; },
+  lit: () => (fermate.light.result?.stop ?? fermate.state.stop) === fermate.state.stop && fermate.light.clock > 1e4 && prova.settled(),
+};`;
+
+let chrome, server;
+const opened = async (address, options) => {
+  const tab = await chrome.tab(SITE + address, options);
+  await tab.until(`globalThis.fermate && (fermate.light.result || fermate.state.mode === 'giornata')`, 15_000);
+  await tab.run(HELP);
+  tab.title = () => tab.run('prova.title()');
+  tab.text = (selector) => tab.run(`prova.text(${JSON.stringify(selector)})`);
+  tab.state = (key) => tab.run(`fermate.state.${key}`);
+  tab.lit = () => tab.until('prova.lit()', 12_000);
+  tab.press = async (selector, n) => tab.click(...(await tab.run(`prova.middle(${JSON.stringify(selector)}, ${n ?? 0})`)));
+  tab.touch = async (selector, n) => tab.tap(...(await tab.run(`prova.middle(${JSON.stringify(selector)}, ${n ?? 0})`)));
+  tab.point = async (stop) => tab.move(...(await tab.run(`prova.at(${stop})`)));
+  tab.done = async () => {
+    assert.deepEqual(tab.errors, []);
+    await tab.close();
+  };
+  return tab;
+};
+/** Some, spread out, always the same ones. */
+const some = (list, n) => Array.from({ length: Math.min(n, list.length) }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / n)]);
+
+before(async () => {
+  server = spawn(process.execPath, [fileURLToPath(new URL('../tools/serve.mjs', import.meta.url))], { env: { ...process.env, PORT } });
+  await new Promise((resolve, reject) => (server.stdout.once('data', resolve), server.stderr.once('data', (text) => reject(new Error(text)))));
+  chrome = await openChrome();
+});
+after(async () => {
+  await chrome?.close();
+  server?.kill();
+});
+
+describe('il sito', { concurrency: 8 }, () => {
+  it('si apre su adesso, e "Torna ad adesso" ci riporta da ogni vista', async () => {
+    const tab = await opened('');
+    const now = () => clock(((Date.now() / 1000 + 3600 * (new Date().getTimezoneOffset() / -60)) % 86_400));
+    assert.match(await tab.title(), new RegExp(`alle ${now()},`));
+    assert.equal(await tab.text('#now'), '');
+    await pause(700);
+    assert.doesNotMatch(await tab.run('location.hash'), /ora=|giorno=/);
+    for (const mode of ['arrivo', 'tempo', 'incontro', 'casa', 'giornata']) {
+      await tab.press(`[data-mode=${mode}]`);
+      await pause(200);
+      if (mode === 'giornata') await tab.until(`document.querySelector('#play').ariaPressed === 'true'`);
+      await tab.run(`document.querySelector('.pole').focus()`);
+      await tab.key('PageDown', 2);
+      await tab.until(`prova.text('#now') === 'Torna ad adesso'`);
+      await tab.press('#now');
+      await pause(150);
+      assert.match(await tab.title(), new RegExp(`(alle|Sono le) ${now()}\\b`), mode);
+      assert.equal(await tab.text('#now'), '', mode);
+      assert.equal(await tab.state('live'), true, mode);
+    }
+    await tab.done();
+  });
+
+  for (const [width, height, phone] of [[1440, 900], [390, 844, true], [844, 390, true]]) {
+    it(`"Torna ad adesso" va e viene senza spostare niente, ${width}×${height}`, async () => {
+      const tab = await opened('', { width, height, phone });
+      const places = () => tab.run(`JSON.stringify(['h1', '#about', '#reach', '#strip'].map((s) => { const { x, y, height } = document.querySelector(s).getBoundingClientRect(); return [s, x, y, s === 'h1' ? 0 : height].map((v) => (v.toFixed ? +v.toFixed(1) : v)); }))`);
+      await pause(300);
+      const before = await places();
+      await tab.run(`document.querySelector('.pole').focus()`);
+      await tab.key('PageDown');
+      await tab.until(`prova.text('#now')`);
+      assert.equal(await places(), before);
+      await tab.press('#now');
+      await tab.until(`!prova.text('#now')`);
+      assert.equal(await places(), before);
+      await tab.done();
+    });
+  }
+
+  it('dove arrivo: il mouse accende, il clic fissa, il percorso torna con l’orario', async () => {
+    const tab = await opened(hash({}));
+    await tab.lit();
+    const picks = some(await tab.run('prova.pick()'), 7);
+    assert.ok(picks.length >= 7, 'troppo poche fermate da puntare');
+    for (const stop of picks) {
+      await tab.point(stop);
+      await tab.until(`fermate.state.stop === ${stop} && prova.lit()`);
+      const title = await tab.title();
+      assert.ok(title.startsWith(`Da ${nameOf(stop)}, ${said(iso(school))} alle 8:30, in 45 minuti`), title);
+      assert.equal(digits(title.match(/arrivi a ([\d.]+) fermat/)[1]), within(stop, 45), title);
+      assert.ok((await tab.text('#sign')).startsWith(nameOf(stop)));
+    }
+    const source = picks.at(-1);
+    await tab.click(...(await tab.run(`prova.at(${source})`)));
+    assert.equal(await tab.state('pinned'), true);
+    const { minutes } = router.reach(school, source, HOUR);
+    for (const target of picks.slice(0, 5)) {
+      await tab.point(target);
+      if (minutes[target] === Infinity) continue;
+      const heading = await tab.until(`fermate.state.target === ${target} && prova.text('#steps h2')`);
+      assert.equal(await tab.state('stop'), source, 'la partenza non deve cambiare');
+      const journey = router.journey(school, source, HOUR, target);
+      const steps = await tab.until(`prova.text('#steps ol')`);
+      assert.ok(heading.startsWith(`A ${nameOf(target)} in `), heading);
+      assert.ok(steps.endsWith(`${clock(journey.arrives)} arrivo`), `${steps} / ${clock(journey.arrives)}`);
+      for (const { line, leaves } of journey.steps) if (line !== undefined) assert.ok(steps.includes(`${clock(leaves)} ${network.lines[line][0]} da `), steps);
+      assert.ok((await tab.text('#sign')).includes(`alle ${clock(journey.arrives)}`));
+    }
+    await tab.click(...(await tab.run(`prova.at(${picks[0]})`)));
+    await tab.until(`fermate.state.stop === ${picks[0]} && fermate.state.pinned`);
+    await tab.click(...(await tab.run(`prova.at(${picks[0]})`)));
+    assert.equal(await tab.state('pinned'), false, 'un clic sulla partenza la libera');
+    await tab.done();
+  });
+
+  it('i minuti: ogni pulsante, il trascinamento e la frase', async () => {
+    const tab = await opened(hash({ fermata: 100 }));
+    await tab.lit();
+    const source = stopOf(100);
+    const check = async (limit) => {
+      await tab.until(`fermate.state.limit === ${limit}`);
+      const title = await tab.title();
+      assert.ok(title.includes(`in ${limit} minuti arrivi`), title);
+      assert.equal(digits(title.match(/arrivi a ([\d.]+) fermat/)[1]), within(source, limit), title);
+    };
+    for (const i of [0, 1, 2, 4, 5, 3]) {
+      await tab.press('#legend button span', i);
+      await check(STEPS[i]);
+    }
+    const centres = await tab.run(`STEPS_ = [0,1,2,3,4,5].map((i) => prova.middle('#legend button span', i))`);
+    await tab.drag([centres[3], centres[4], centres[5]].map(([x, y]) => [x, y - 24]));
+    await check(90);
+    await tab.press('h1 .choice', 2);
+    const rows = await tab.until(`prova.text('#long')`);
+    for (const limit of STEPS) assert.ok(rows.includes(`${limit} minuti ${within(source, limit).toLocaleString('it-IT', { useGrouping: 'always' })} fermate`), rows);
+    await tab.press('#long button', 1);
+    await check(20);
+    assert.equal(await tab.text('#long'), '');
+    await tab.done();
+  });
+
+  for (const mode of ['arrivo', 'tempo', 'incontro']) {
+    it(`il play in "${mode}": la mappa resta accesa e in pausa i conti tornano`, async () => {
+      const tab = await opened(hash({ vista: mode, fermata: 100, con: mode === 'incontro' ? '1,1263' : undefined }));
+      await tab.lit();
+      await tab.press('#play');
+      for (let i = 0; i < 6; i++) {
+        await pause(250);
+        const lit = await tab.run(`fermate.light.minutes.reduce((sum, m) => sum + (m < 1e6), 0)`);
+        assert.ok(lit > 1000, `accese durante il play: ${lit}`);
+      }
+      await tab.press('#play');
+      await pause(300);
+      const time = await tab.state('time');
+      assert.ok(time > HOUR + 600 && time % 60 === 0, `ora in pausa: ${time}`);
+      const mine = mode === 'incontro' ? router.meet(school, [100, 1, 1263].map(stopOf), time).minutes : router.reach(school, stopOf(100), time).minutes;
+      const theirs = await tab.run(`[...fermate.light.minutes]`);
+      for (let i = 0; i < count; i++) assert.ok(mine[i] === Infinity ? theirs[i] === 1e6 : Math.abs(mine[i] - theirs[i]) < 0.01, `${nameOf(i)}: ${mine[i]} e ${theirs[i]}`);
+      await tab.done();
+    });
+  }
+
+  it('la striscia del tempo: clic, trascinamento, tasti, fine della giornata', async () => {
+    const tab = await opened(hash({ fermata: 100 }));
+    const [left, top, width] = await tab.run(`(() => { const b = document.querySelector('.day canvas').getBoundingClientRect(); return [b.left, b.top + 20, b.width]; })()`);
+    const hour = () => tab.run(`document.querySelector('.pole').ariaValueText ?? document.querySelector('.pole').getAttribute('aria-valuetext')`);
+    await tab.click(left + width / 2, top);
+    assert.equal(await hour(), '16:00');
+    await tab.drag([[left + width / 2, top], [left + width * 0.75, top], [left + width * 0.875, top]]);
+    assert.equal(await hour(), '1:00');
+    assert.ok((await tab.title()).includes(`${said(iso(school + 1))} alle 1:00`), 'dopo mezzanotte la data è quella dopo');
+    await tab.drag([[left + 50, top], [2, top]]);
+    assert.equal(await hour(), '4:00');
+    await tab.key('ArrowRight', 3);
+    assert.equal(await hour(), '4:15');
+    await tab.key('End');
+    assert.equal(await hour(), '3:59');
+    await tab.press('#play');
+    await pause(500);
+    assert.match(await hour(), /^4:/, 'dalla fine riparte dall’inizio');
+    await tab.press('#play');
+    await tab.key('End');
+    await tab.run(`document.querySelector('.pole').focus()`);
+    await tab.key('End');
+    await tab.key('ArrowLeft', 2);
+    await tab.press('#play');
+    await tab.until(`document.querySelector('#play').ariaPressed === 'false'`);
+    assert.equal(await hour(), '3:59', 'il play si ferma alla fine');
+    await tab.done();
+  });
+
+  it('il giorno: i cinque tipi, una data a scelta, Esc', async () => {
+    const tab = await opened(hash({ fermata: 100 }));
+    for (let i = 0; i < 5; i++) {
+      await tab.press('h1 .choice', 1);
+      await tab.until(`prova.text('#when')`);
+      const label = await tab.run(`document.querySelectorAll('#when .kinds span')[${i}].textContent`);
+      await tab.press('#when .kinds button', i);
+      await tab.until('fermate.light.clock < 1e4'); // The new light has started.
+      await tab.lit();
+      const day = await tab.state('day');
+      assert.equal(said(iso(day)), label);
+      const title = await tab.title();
+      assert.ok(title.includes(label), title);
+      assert.equal(digits(title.match(/arrivi a ([\d.]+) fermat/)[1]), within(stopOf(100), 45, HOUR, day), title);
+      if (i) assert.ok(['S', 'Aa', 'D', 'V'][i - 1].includes(network.kinds[day]), `${label}: ${network.kinds[day]}`);
+    }
+    await tab.press('h1 .choice', 1);
+    await tab.until(`prova.text('#when')`);
+    await tab.run(`(() => { const i = document.querySelector('#when input'); i.value = '${iso(120)}'; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await tab.until(`fermate.state.day === 120`);
+    await tab.key('Escape');
+    assert.equal(await tab.text('#when'), '');
+    assert.equal(await tab.state('pinned'), true, 'Esc chiude il pannello, non libera la partenza');
+    await tab.done();
+  });
+
+  it('la ricerca: nome, codice, accenti, niente, tasti e clic', async () => {
+    const tab = await opened(hash({ fermata: 100 }));
+    const open = async () => {
+      await tab.run(`document.querySelector('h1 .choice').focus()`);
+      await tab.key('Enter');
+      await tab.until(`document.activeElement.id === 'search'`);
+    };
+    const first = () => tab.run(`document.querySelector('#found li').innerText`);
+    await open();
+    await tab.type('stazione centr');
+    assert.match(await first(), /^Stazione Centrale/);
+    await tab.key('Enter');
+    await tab.until(`fermate.stops.name(fermate.state.stop) === 'Stazione Centrale' && prova.lit()`);
+    const [x, y] = await tab.run(`prova.at(fermate.state.stop)`), centre = await tab.run(`[fermate.camera.centre.x, fermate.camera.centre.y]`);
+    assert.ok(Math.hypot(x - centre[0], y - centre[1]) < 3, 'la mappa va sulla fermata');
+    await open();
+    await tab.type('1263');
+    assert.match(await first(), /^Pomponazzi/);
+    await tab.key('Escape');
+    assert.equal(await tab.text('#find'), '');
+    assert.equal(await tab.run(`fermate.stops.name(fermate.state.stop)`), 'Stazione Centrale');
+    await open();
+    await tab.type('contrapo');
+    assert.match(await first(), /^Contrapò/);
+    await tab.key('ArrowDown');
+    await tab.key('ArrowUp');
+    await tab.press('#found li', 0);
+    await tab.until(`fermate.stops.name(fermate.state.stop).startsWith('Contrapò')`);
+    await open();
+    await tab.type('qwertyuiop');
+    assert.match(await first(), /^Nessuna fermata/);
+    await tab.key('Enter');
+    await tab.key('ArrowDown');
+    await tab.press('#found li', 0);
+    assert.match(await tab.run(`fermate.stops.name(fermate.state.stop)`), /^Contrapò/);
+    await tab.done();
+  });
+
+  it('la mappa del tempo: la distanza è il tempo, e al ritorno le strade tornano al loro posto', async () => {
+    const tab = await opened(hash({ fermata: 100 }));
+    await tab.lit();
+    const before = await tab.run(`({ ...fermate.camera.goal })`);
+    await tab.press('[data-mode=tempo]');
+    const distances = async (label) => {
+      await tab.until(`prova.settled()`);
+      await pause(1800);
+      const wrong = await tab.run(`(() => { const { stops, stage, light, state } = fermate; let worst = 0; for (let i = 0; i < stops.count; i++) { if (light.minutes[i] >= 1e6 || i === state.stop) continue; const far = Math.hypot(stage.x[i] - stops.x[state.stop], stage.y[i] - stops.y[state.stop]); if (Math.hypot(stops.x[i] - stops.x[state.stop], stops.y[i] - stops.y[state.stop]) > 1) worst = Math.max(worst, Math.abs(far / 250 - light.minutes[i])); } return worst; })()`);
+      assert.ok(wrong < 0.2, `${label}: sbaglia di ${wrong} minuti`);
+    };
+    await distances('dal centro');
+    const [target] = some(await tab.run('prova.pick()'), 1);
+    await tab.point(target);
+    await tab.until(`fermate.state.target === ${target} && prova.text('#steps h2')`);
+    await tab.click(...(await tab.run(`prova.at(${target})`)));
+    await tab.until(`fermate.state.stop === ${target}`);
+    await distances('dopo un clic');
+    const scale = await tab.run(`fermate.camera.goal.scale`);
+    await tab.press('#legend button span', 2);
+    await pause(100);
+    assert.ok(Math.abs((await tab.run(`fermate.camera.goal.scale`)) / scale - 1.5) < 0.01, 'trenta minuti riempiono la pagina come prima quarantacinque');
+    await tab.press('[data-mode=arrivo]');
+    await pause(2200);
+    assert.ok((await tab.run(`fermate.stage.x.reduce((worst, x, i) => Math.max(worst, Math.hypot(x - fermate.stops.x[i], fermate.stage.y[i] - fermate.stops.y[i])), 0)`)) < 5);
+    assert.ok(Math.abs((await tab.run(`fermate.camera.goal.scale`)) - before.scale) < 1e-6);
+    await tab.done();
+  });
+
+  it('troviamoci: da due a cinque persone, la sesta no, e si tolgono', async () => {
+    const tab = await opened(hash({ vista: 'incontro', fermata: 100 }));
+    assert.match(await tab.title(), /^Una persona parte da Piazza Maggiore.*E l’altra\?$/);
+    await tab.until('prova.settled()');
+    const people = [stopOf(100)];
+    for (let n = 0; n < 5; n++) {
+      await tab.until('prova.settled()');
+      const picks = await tab.run('prova.pick(8, false)');
+      const next = picks[Math.floor(picks.length * (0.15 + n * 0.17))];
+      await tab.click(...(await tab.run(`prova.at(${next})`)));
+      if (n < 4) people.push(next);
+      await tab.until(`[fermate.state.stop, ...fermate.state.others].join() === '${people}' && fermate.light.result?.each?.length === ${people.length}`);
+      await pause(150);
+      const { best, minutes } = router.meet(school, people, HOUR);
+      const title = await tab.title();
+      if (best < 0) assert.match(title, /non c’è un posto/);
+      else assert.ok(title.includes(`trovarsi è ${nameOf(best)}, alle ${clock(HOUR + minutes[best] * 60)}.`), `${title} / ${nameOf(best)}`);
+      assert.ok(title.includes(['due', 'tre', 'quattro', 'cinque'][people.length - 2]), title);
+    }
+    assert.equal(await tab.run(`document.querySelectorAll('#steps .remove').length`), 5);
+    const target = (await tab.run('prova.pick()'))[3];
+    await tab.point(target);
+    const heading = await tab.until(`fermate.state.target === ${target} && prova.text('#steps h2')`);
+    const { minutes } = router.meet(school, people, HOUR);
+    assert.equal(heading, `${nameOf(target)}: ${minutes[target] === Infinity ? 'qualcuno non ci arriva' : `tutti lì alle ${clock(HOUR + minutes[target] * 60)}`}`);
+    while (people.length > 1) {
+      await tab.move(...(await tab.run(`prova.middle('h1')`))); // Off the stop, the list takes its place back.
+      await tab.until(`fermate.state.target === -1`);
+      await pause(100);
+      await tab.press('#steps .remove', 0);
+      people.shift();
+      await tab.until(`[fermate.state.stop, ...fermate.state.others].join() === '${people}'`);
+      await pause(150);
+    }
+    assert.ok((await tab.title()).startsWith(`Una persona parte da ${nameOf(people[0])}`));
+    assert.equal(await tab.text('#steps'), '');
+    await tab.done();
+  });
+
+  it('ultimo per casa: l’ora è quella dell’orario, e alla fine si spegne', async () => {
+    const tab = await opened(hash({ vista: 'casa', fermata: 1263, ora: '21:00' }));
+    await tab.until('prova.settled()');
+    const home = stopOf(1263), latest = router.lastHome(school, home), time = 21 * 3600;
+    const still = (at) => latest.reduce((sum, seconds) => sum + (seconds >= at), 0);
+    assert.equal(digits((await tab.title()).match(/tornare da ([\d.]+) fermat/)[1]), still(time));
+    for (const stop of some(await tab.run('prova.pick(8, false)'), 8)) {
+      await tab.point(stop);
+      await tab.until(`fermate.state.target === ${stop}`);
+      await pause(120);
+      const note = await tab.text('#sign .note');
+      if (latest[stop] < 0) assert.equal(note, 'Da qui non si torna in autobus');
+      else if (latest[stop] >= 28 * 3600) assert.equal(note, 'Torni a piedi quando vuoi');
+      else {
+        assert.equal(note, `Ultima possibilità alle ${clock(latest[stop])}`);
+        assert.equal(await tab.text('#steps h2'), `Da ${nameOf(stop)} l’ultima possibilità è alle ${clock(latest[stop])}`);
+      }
+    }
+    await tab.run(`document.querySelector('.pole').focus()`);
+    await tab.key('End');
+    await pause(100);
+    assert.equal(digits((await tab.title()).match(/tornare da ([\d.]+) fermat/)[1]), still(28 * 3600 - 60));
+    await tab.done();
+  });
+
+  it('una giornata: parte da sola, conta gli autobus, mostra i prossimi', async () => {
+    const tab = await opened(hash({ vista: 'giornata', ora: '7:00' }));
+    await tab.until(`document.querySelector('#play').ariaPressed === 'true'`);
+    await pause(800);
+    await tab.press('#play');
+    await pause(150);
+    const time = await tab.state('time');
+    assert.ok(time > 7 * 3600 + 300);
+    const buses = Number((await tab.title()).match(/ci sono (\d+) mezzi/)[1]);
+    const plan = router.day(school);
+    let mine = 0;
+    for (let i = 0; i < plan.trips; i++) mine += plan.tripStart[i] <= time && plan.tripStop[i] > time;
+    assert.ok(Math.abs(buses - mine) <= 2, `${buses} mezzi, dall’orario ${mine}`);
+    const stop = (await tab.run('prova.pick(8, false)')).find((i) => router.board(school, i, time).next.length);
+    await tab.point(stop);
+    const sign = await tab.until(`fermate.state.target === ${stop} && prova.text('#sign .next')`);
+    const { line, leaves } = router.board(school, stop, time).next[0];
+    assert.ok(sign.startsWith(`${network.lines[line][0]} ${clock(leaves)}`), sign);
+    await tab.press('h1 .choice', 0);
+    await tab.until(`prova.text('#when')`);
+    await tab.press('#when .kinds button', 3);
+    await pause(700);
+    const sunday = Number((await tab.title()).match(/ci sono (\d+) mezzi/)[1]);
+    assert.ok(sunday < buses / 2, `di festa ${sunday}, feriale ${buses}`);
+    await tab.done();
+  });
+
+  for (const address of [hash({ fermata: 1263, entro: 20 }), hash({ vista: 'tempo', fermata: 1 }), hash({ vista: 'incontro', fermata: 100, con: '1,1263', ora: '18:30' }), hash({ vista: 'casa', fermata: 1, ora: '1:15', entro: undefined }), hash({ vista: 'giornata', ora: '9:00', entro: undefined })]) {
+    it(`si ricarica dov’era: ${address}`, async () => {
+      const tab = await opened(address);
+      if (address.includes('giornata')) await tab.press('#play');
+      await pause(800);
+      const [title, there] = [await tab.title(), await tab.run('location.hash')];
+      await tab.send('Page.reload');
+      await pause(300);
+      await tab.until(`globalThis.fermate && (fermate.light.result || fermate.state.mode === 'giornata')`, 15_000);
+      await tab.run(HELP);
+      if (!address.includes('giornata')) {
+        await tab.lit();
+        assert.equal((await tab.title()).replace(/ [\d.]+ fermate/, ''), title.replace(/ [\d.]+ fermate/, ''), there);
+      }
+      await tab.done();
+    });
+  }
+  it('un indirizzo sbagliato non rompe, un link incollato si apre', async () => {
+    const tab = await opened('#vista=boh&fermata=abc&giorno=boh&ora=99:99&entro=7&con=x,1');
+    assert.match(await tab.title(), /^Da Piazza Maggiore/);
+    await tab.run(`location.hash = '${hash({ fermata: 1263, entro: 30 })}'`);
+    await tab.until(`globalThis.fermate?.stops.name(fermate.state.stop) === 'Pomponazzi' && fermate.state.limit === 30`, 8000);
+    await tab.done();
+  });
+
+  it('se manca qualcosa lo dice', async () => {
+    const without = async (options) => {
+      const tab = await chrome.tab(SITE, options);
+      const title = await tab.until(`!document.querySelector('h1').textContent.startsWith('Carico') && !globalThis.fermate?.light.result && document.querySelector('h1').textContent`);
+      await pause(300);
+      const shown = [await tab.run(`document.querySelector('h1').textContent`), await tab.run(`document.querySelector('#hint').textContent`), await tab.run(`document.querySelector('footer').checkVisibility()`)];
+      await tab.close();
+      return [title, ...shown];
+    };
+    for (const [options, expected] of [[{ block: ['*network.json'] }, /caricare le fermate/], [{ before: `const Real = Worker; globalThis.Worker = class extends Real { constructor(url, options) { const deaf = "const real = fetch; globalThis.fetch = (what, ...rest) => (String(what).includes('timetable') ? Promise.reject(new Error('giù')) : real(what, ...rest));"; super(URL.createObjectURL(new Blob(['import ' + JSON.stringify('data:text/javascript,' + encodeURIComponent(deaf)) + '; import ' + JSON.stringify(String(url)) + ';'], { type: 'text/javascript' })), options); } };` }, /caricare gli orari/], [{ before: `const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : real.call(this, kind, ...rest); };` }, /WebGL 2/]]) {
+      const [, title, hint, footer] = await without(options);
+      assert.match(title, expected);
+      assert.ok(hint.length > 20);
+      assert.equal(footer, false);
+    }
+  });
+
+  it('di notte vale la sera prima; a orari scaduti non finge che sia oggi', async () => {
+    const fake = (date) => `{ const Real = Date, gap = Real.parse('${date}') - Real.now(); globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [Real.now() + gap])); } static now() { return Real.now() + gap; } }; }`;
+    const night = await opened('', { before: fake('2027-02-13T02:10:00+01:00') });
+    await night.lit();
+    const title = await night.title();
+    assert.ok(title.includes('sabato 13 febbraio alle 2:10'), title);
+    assert.equal(iso(await night.state('day')), '2027-02-12');
+    await night.done();
+    const summer = await opened('', { before: fake('2027-05-12T10:20:00+02:00') });
+    assert.ok((await summer.title()).includes('mercoledì 12 maggio alle 10:20'), await summer.title());
+    await summer.done();
+    const late = await opened('', { before: fake('2027-09-20T10:20:00+02:00') });
+    assert.equal(await late.state('live'), false);
+    assert.equal(await late.text('#now'), '');
+    assert.doesNotMatch(await late.title(), /settembre/);
+    await late.done();
+  });
+
+  it('il telefono: tocchi, pizzico, trascinamenti, pannelli, rotazione', async () => {
+    const tab = await opened(hash({}), { width: 390, height: 844, scale: 2, phone: true });
+    await tab.lit();
+    const free = async (gap = 10) => some(await tab.run(`prova.pick(${gap})`), 3);
+    const [source, target] = await free();
+    await tab.tap(...(await tab.run(`prova.at(${source})`)));
+    await tab.until(`fermate.state.stop === ${source} && fermate.state.pinned && prova.lit()`);
+    await tab.tap(...(await tab.run(`prova.at(${target})`)));
+    await tab.until(`fermate.state.target === ${target} && prova.text('#steps h2').startsWith(${JSON.stringify(`A ${nameOf(target)}`)})`);
+    await pause(900);
+    await tab.touch('#steps .solid');
+    await tab.until(`fermate.state.stop === ${target} && fermate.state.target === -1`);
+    await tab.lit();
+    const scale = await tab.run('fermate.camera.goal.scale');
+    await tab.fingers([0, 1, 2, 3, 4, 5].map((i) => [[180 - i * 10, 400 - i * 10], [220 + i * 10, 440 + i * 10]]));
+    assert.ok((await tab.run('fermate.camera.goal.scale')) > scale * 1.8, 'il pizzico ingrandisce');
+    const [x] = await tab.run('[fermate.camera.goal.x]');
+    await tab.fingers([0, 1, 2, 3, 4, 5].map((i) => [[150 + i * 20, 420]]));
+    assert.ok((await tab.run('fermate.camera.goal.x')) < x - 100, 'un dito sposta');
+    assert.equal(await tab.state('stop'), target, 'spostare non sceglie');
+    const [left, top, width] = await tab.run(`(() => { const b = document.querySelector('.day canvas').getBoundingClientRect(); return [b.left, b.top + 20, b.width]; })()`);
+    await tab.fingers([0.3, 0.4, 0.5].map((part) => [[left + width * part, top]]));
+    assert.equal(await tab.run(`document.querySelector('.pole').getAttribute('aria-valuetext')`), '16:00');
+    const ends = await tab.run(`[2, 3, 4].map((i) => prova.middle('#legend button span', i))`);
+    await tab.fingers(ends.map(([a, b]) => [[a, b - 22]]));
+    assert.equal(await tab.state('limit'), 60);
+    for (const [open, panel] of [['h1 .choice', '#find'], ['#about', '#facts']]) {
+      await tab.touch(open);
+      await tab.until(`prova.text('${panel}')`);
+      const box = await tab.run(`(() => { const b = document.querySelector('${panel}').getBoundingClientRect(); return [b.left, b.top, innerWidth - b.right, innerHeight - b.bottom]; })()`);
+      assert.ok(box.every((edge) => edge >= 0), `${panel} esce dallo schermo: ${box}`);
+      await tab.run(`document.querySelector('${panel}').hidePopover()`);
+    }
+    for (const mode of ['tempo', 'incontro', 'casa', 'giornata', 'arrivo']) {
+      await tab.run(`document.querySelector('[data-mode=${mode}]').scrollIntoView({ inline: 'center' })`);
+      await pause(100);
+      await tab.touch(`[data-mode=${mode}]`);
+      await tab.until(`fermate.state.mode === '${mode}'`);
+      await pause(300);
+      assert.equal(await tab.run('document.documentElement.scrollWidth'), 390);
+    }
+    await tab.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
+    await pause(500);
+    assert.equal(await tab.run(`document.querySelector('#map').width`), 844 * 2);
+    await tab.done();
+  });
+
+  for (const [where, shift] of [['#map', 420], ['.day canvas', 15], ['#legend', 10]]) {
+    it(`il telefono: dopo un colpo di dito veloce su ${where}, il tocco che segue vale`, async () => {
+      const tab = await opened(hash({ fermata: 100 }), { width: 390, height: 844, scale: 2, phone: true });
+      await tab.lit();
+      const top = shift + (await tab.run(`document.querySelector('${where}').getBoundingClientRect().top`));
+      for (let i = 0; i < 3; i++) {
+        await tab.fingers([90, 150, 210, 270, 330].map((x) => [[x, top]]), 8);
+        await pause(250);
+        await tab.touch('h1 .choice');
+        await tab.until(`prova.text('#find')`, 1500);
+        await tab.run(`document.querySelector('#find').hidePopover()`);
+        await pause(350);
+      }
+      await tab.done();
+    });
+  }
+
+  it('a tastiera: tutto si raggiunge, ha un nome e si vede dov’è', async () => {
+    const tab = await opened(hash({ fermata: 100 }));
+    const seen = [];
+    for (let i = 0; i < 24; i++) {
+      await tab.key('Tab');
+      const it_ = await tab.run(`(() => { const e = document.activeElement; if (e === document.body) return null; const s = getComputedStyle(e); return { name: (e.ariaLabel || e.textContent).trim().slice(0, 40), ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 }; })()`);
+      if (!it_) break;
+      assert.ok(it_.name, `senza nome: ${JSON.stringify(it_)}`);
+      assert.ok(it_.ring, `fuoco invisibile: ${it_.name}`);
+      seen.push(it_.name);
+    }
+    for (const name of ['Dove arrivo', 'Una giornata', 'Piazza Maggiore', '45 minuti', 'Entro 90 minuti', 'Torna ad adesso', 'Orari TPER', 'Fai scorrere', 'Ora di partenza']) assert.ok(seen.some((s) => s.startsWith(name)), `${name} non si raggiunge: ${seen.join(', ')}`);
+    await tab.done();
+  });
+
+  it('con le animazioni ridotte non si muove niente da solo', async () => {
+    const tab = await opened(hash({ fermata: 100 }), { reduced: true });
+    await pause(600);
+    const frames = await tab.run('fermate.pulse.frames');
+    await pause(500);
+    assert.equal(await tab.run('fermate.pulse.frames'), frames);
+    await tab.press('[data-mode=giornata]');
+    await pause(800);
+    assert.equal(await tab.run(`document.querySelector('#play').ariaPressed`), 'false');
+    assert.match(await tab.title(), /^Sono le 8:00.*ci sono [1-9]\d* mezzi/);
+    await tab.done();
+  });
+
+  // Words that cover each other are the easiest thing to break and the hardest to notice.
+  for (const [width, height, phone] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 720], [1024, 768], [820, 1180], [390, 844, true], [360, 640, true], [844, 390, true]]) {
+    it(`${width}×${height}: niente si copre, niente esce, il gruppo si vede`, async () => {
+      const problems = [];
+      const far = { fermata: 100, ora: '18:30', entro: 90 };
+      const tab = await opened(hash(far), { width, height, phone });
+      const look = async (label) => {
+        await pause(350);
+        problems.push(...(await tab.run(`(() => {
+          const parts = ['nav', 'h1', '#hint', '#steps', '#ask', '#legend', '.tools', '#strip'].map((s) => [s, document.querySelector(s)]).filter(([, e]) => e.checkVisibility() && e.textContent.trim());
+          const boxes = parts.map(([s, e]) => { const r = document.createRange(); r.selectNodeContents(e); const all = r.getBoundingClientRect(), own = e.getBoundingClientRect(); return [s, s === '#strip' || s === '.tools' ? own : s === '#steps' ? new DOMRect(all.x, all.y, all.width, Math.min(all.bottom, own.bottom) - all.y) : all]; }).filter(([, b]) => b.width && b.height);
+          const out = [], steps = document.querySelector('#steps');
+          // Under a mouse the journey can't be scrolled: it has to be all there. Under a finger, enough to see that it goes on.
+          if (steps.checkVisibility() && steps.scrollHeight > steps.clientHeight + 1 && (${!phone} || steps.clientHeight < 84)) out.push(${JSON.stringify(label)} + ': #steps mostra ' + steps.clientHeight + ' px su ' + steps.scrollHeight);
+          for (const [s, b] of boxes) if (s !== 'nav' && (b.left < -1 || b.top < -1 || b.right > innerWidth + 1 || b.bottom > innerHeight + 1)) out.push(${JSON.stringify(label)} + ': ' + s + ' esce');
+          boxes.forEach(([s, a], i) => boxes.slice(i + 1).forEach(([z, b]) => { if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2) out.push(${JSON.stringify(label)} + ': ' + s + ' e ' + z + ' di ' + Math.round(Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) + ' px'); }));
+          return out;
+        })()`)));
+      };
+      await look('arrivo');
+      // The longest journey there is on the page.
+      const time = 18.5 * 3600;
+      const { minutes } = router.reach(school, stopOf(100), time);
+      const long = [...minutes.keys()].filter((i) => minutes[i] < 88 && i % 9 === 0).map((i) => [router.journey(school, stopOf(100), time, i).steps.length, i]).sort((a, b) => b[0] - a[0])[0];
+      await tab.run(`fermate.state.target = ${long[1]}`);
+      await tab.run(`document.querySelector('.pole').focus()`);
+      await tab.key('ArrowRight');
+      await tab.key('ArrowLeft');
+      await tab.until(`prova.text('#steps')`);
+      await look(`percorso di ${long[0]} tratti`);
+      if (process.env.FOTO) await tab.shot(`${process.env.FOTO}/${width}x${height}-percorso.png`);
+      await tab.close();
+      const five = await opened(hash({ ...far, vista: 'incontro', con: '1,1263,5714,2020' }), { width, height, phone });
+      Object.assign(tab, five);
+      await tab.until(`document.querySelectorAll('#steps .remove').length === 5`);
+      if (process.env.FOTO) await five.shot(`${process.env.FOTO}/${width}x${height}-cinque.png`);
+      await look('cinque persone');
+      await tab.until('prova.settled()');
+      problems.push(...(await tab.run(`(() => {
+        const boxes = ['nav', 'h1', '#steps', '#reach', '.tools', '#strip'].map((s) => document.querySelector(s)).filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect());
+        return [fermate.state.stop, ...fermate.state.others, fermate.light.result.best].filter((i) => { const [x, y] = prova.at(i); return x < 0 || y < 0 || x > innerWidth || y > innerHeight || boxes.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom); }).map((i) => 'non si vede ' + fermate.stops.name(i));
+      })()`)));
+      for (const mode of ['tempo', 'casa', 'giornata']) {
+        await tab.run(`document.querySelector('[data-mode=${mode}]').click()`);
+        await look(mode);
+      }
+      await tab.close();
+      assert.deepEqual(problems, []);
+    });
+  }
+
+  for (const [phone, first] of [[false, 3], [false, 11], [true, 7], [true, 19]]) {
+    it(`cento gesti a caso ${phone ? 'sul telefono' : 'con il mouse'} (${first}), senza errori`, async () => {
+      const tab = await opened(hash({}), phone ? { width: 390, height: 844, scale: 1, phone } : {});
+      let seed = first;
+      const random = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+      const [w, h] = phone ? [390, 844] : [1440, 900];
+      const done = [];
+      for (let i = 0; i < 100; i++) {
+        const dice = random(), x = random() * w, y = random() * h;
+        const [label, act] =
+          dice < 0.35 ? [`tocco ${x | 0},${y | 0}`, () => (phone ? tab.tap(x, y) : tab.click(x, y))]
+          : dice < 0.5 ? [`vista`, () => tab.run(`document.querySelectorAll('[data-mode]')[${Math.floor(random() * 5)}].click()`)]
+          : dice < 0.6 ? ['play', () => tab.run(`document.querySelector('#play').click()`)]
+          : dice < 0.7 ? ['striscia', () => tab.run(`document.querySelector('.pole').focus()`).then(() => tab.key(['PageUp', 'PageDown', 'End', 'Home'][Math.floor(random() * 4)]))]
+          : dice < 0.75 ? ['adesso', () => tab.run(`document.querySelector('#now').click()`)]
+          : dice < 0.85 ? ['Esc', () => tab.key('Escape')]
+          : phone ? ['pizzico', () => tab.fingers([0, 1, 2].map((k) => [[150 - k * 9, 400], [240 + k * 9, 420]]))]
+          : dice < 0.92 ? ['rotella', () => tab.wheel(x, y, random() < 0.5 ? 240 : -240)] : ['trascina', () => tab.drag([[x, y], [x + 60, y + 40], [x + 120, y - 30]])];
+        done.push(label);
+        await act();
+        await pause(20);
+        assert.deepEqual(tab.errors, [], done.slice(-5).join(', '));
+      }
+      await pause(500);
+      await tab.run(`document.querySelectorAll(':popover-open').forEach((p) => p.hidePopover()); if (document.querySelector('#play').ariaPressed === 'true') document.querySelector('#play').click(); document.querySelector('[data-mode=arrivo]').click()`);
+      await tab.lit();
+      const [stop, day, time, limit] = [await tab.state('stop'), await tab.state('day'), await tab.state('time'), await tab.state('limit')];
+      assert.equal(digits((await tab.title()).match(/arrivi a ([\d.]+) fermat/)[1]), within(stop, limit, time, day), `dopo tutto questo i conti tornano ancora: ${await tab.title()}`);
+      await tab.done();
+    });
+  }
+});
