@@ -1,0 +1,43 @@
+// Places people navigate by, inside the two cities: what the map says, the TPER stop, its town.
+export const PLACES = [
+  ['Stazione Centrale', 'Stazione Centrale', 'Bologna'],
+  ['Piazza Maggiore', 'Piazza Maggiore', 'Bologna'],
+  ['Aeroporto', 'Bologna Aeroporto', 'Bologna'],
+  ['Ospedale Maggiore', 'Ospedale Maggiore', 'Bologna'],
+  ['Sant’Orsola', "Ospedale Sant'Orsola", 'Bologna'],
+  ['Ospedale Bellaria', 'Ospedale Bellaria', 'Bologna'],
+  ['Porta Saragozza', 'Porta Saragozza - Risorgimento', 'Bologna'],
+  ['Porta San Donato', 'Porta San Donato', 'Bologna'],
+  ['Porta San Felice', 'Porta San Felice', 'Bologna'],
+  ['Porta Maggiore', 'Porta Maggiore', 'Bologna'],
+  ['Porta Castiglione', 'Porta Castiglione', 'Bologna'],
+  ['Giardini Margherita', 'Giardini Margherita', 'Bologna'],
+  ['Fiera', 'Fiera Palazzo Congressi', 'Bologna'],
+  ['Stadio', 'Stadio', 'Bologna'],
+  ['Meloncello', 'Meloncello', 'Bologna'],
+  ['Bolognina', 'Bolognina', 'Bologna'],
+  ['Pilastro', 'Pilastro', 'Bologna'],
+  ['Corticella', 'Corticella', 'Bologna'],
+  ['Arcoveggio', 'Arcoveggio', 'Bologna'],
+  ['Borgo Panigale', 'Borgo Panigale Stazione', 'Bologna'],
+  ['Santa Viola', 'Santa Viola', 'Bologna'],
+  ['Barca', 'Barca', 'Bologna'],
+  ['Casteldebole', 'Casteldebole', 'Bologna'],
+  ['San Ruffillo', 'San Ruffillo', 'Bologna'],
+  ['Mazzini', 'Mazzini Stazione', 'Bologna'],
+  ['Due Madonne', 'Villaggio Due Madonne', 'Bologna'],
+  ['Massarenti', 'Massarenti', 'Bologna'],
+  ['Lazzaretto', 'Lazzaretto', 'Bologna'],
+  ['Ferrara stazione', 'Stazione', 'Ferrara'],
+  ['Castello Estense', 'Cavour Giardini', 'Ferrara'],
+  ['Kennedy', 'Kennedy', 'Ferrara'],
+  ['Ospedale di Cona', 'Ospedale Degenze', 'Ferrara'],
+  ['Ingegneria', 'Facoltà di Ingegneria', 'Ferrara'],
+  ['Villa Fulvia', 'Villa Fulvia', 'Ferrara'],
+];
+
+/** Seen from afar, a city is one name. */
+export const CITIES = [
+  ['Bologna', 'Piazza Maggiore', 'Bologna'],
+  ['Ferrara', 'Cavour Giardini', 'Ferrara'],
+];

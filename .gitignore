@@ -1,0 +1,5 @@
+raw/
+node_modules/
+*.log
+# 2015 originals, 3 MB: also in the history of okon3.github.io.
+prototipo/dati-2015/

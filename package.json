@@ -1,0 +1,13 @@
+{
+  "name": "fermate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dove arrivi in autobus da ogni fermata TPER, con gli orari veri.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "dati": "node tools/fetch-data.mjs && node tools/build-data.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
