@@ -38,6 +38,11 @@ export function makeText({ stops, lines, act }) {
   const parts = {
     stop: (stop) => choice(stops.name(stop), act.find),
     day: (date) => choice(dayName(date), act.when),
+    time() {
+      live.time = choice('', act.hour);
+      live.time.classList.add('live');
+      return live.time;
+    },
     long: (limit) => choice(`${limit} minuti`, act.long),
     live(name) {
       live[name] = element('span', { className: 'live' });
@@ -46,14 +51,14 @@ export function makeText({ stops, lines, act }) {
   };
 
   const sentences = {
-    arrivo: (s) => ['Da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), ', in ', parts.long(s.limit), ' arrivi a ', parts.live('count')],
-    tempo: (s) => ['La città a ', parts.long(s.limit), ' da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), '. Più lontano vuol dire più tempo.'],
+    arrivo: (s) => ['Da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), ', in ', parts.long(s.limit), ' arrivi a ', parts.live('count')],
+    tempo: (s) => ['La città a ', parts.long(s.limit), ' da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. Più lontano vuol dire più tempo.'],
     incontro: (s) =>
       s.sources.length < 2
-        ? ['Una persona parte da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.live('time'), '. E l’altra?']
-        : [`Partendo in ${['due', 'tre', 'quattro', 'cinque'][s.sources.length - 2]} `, parts.day(s.date), ' alle ', parts.live('time'), ...(s.best >= 0 ? [', il posto migliore per trovarsi è ', stops.name(s.best), ', alle ', parts.live('meet'), '.'] : [', entro un’ora e mezza non c’è un posto dove trovarsi.'])],
-    casa: (s) => ['Casa è vicino a ', parts.stop(s.stop), ': ', parts.day(s.date), ' alle ', parts.live('time'), ' puoi ancora tornare da ', parts.live('count')],
-    giornata: (s) => ['Sono le ', parts.live('time'), ' di ', parts.day(s.date), '. In strada ci sono ', parts.live('buses'), '.'],
+        ? ['Una persona parte da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. E l’altra?']
+        : [`Partendo in ${['due', 'tre', 'quattro', 'cinque'][s.sources.length - 2]} `, parts.day(s.date), ' alle ', parts.time(), ...(s.best >= 0 ? [', il posto migliore per trovarsi è ', stops.name(s.best), ', alle ', parts.live('meet'), '.'] : [', entro un’ora e mezza non c’è un posto dove trovarsi.'])],
+    casa: (s) => ['Vuoi essere a casa, vicino a ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. Da\u00a0dove\u00a0parti?'],
+    giornata: (s) => ['Sono le ', parts.time(), ' di ', parts.day(s.date), '. In strada ci sono ', parts.live('buses'), '.'],
   };
 
   const same = (key, before) => key === before;

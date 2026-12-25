@@ -17,7 +17,7 @@ const count = network.stops.x.length;
 const any = (i) => (i * 7919) % count;
 time('Reach, ore 8:30, fermate a caso', 400, (i) => router.reach(day, any(i), seconds('8:30')));
 time('Reach dalla Stazione Centrale', 200, () => router.reach(day, stop(1), seconds('8:30')));
-time('Ultimo per casa', 100, (i) => router.lastHome(day, any(i)));
+time('Ultimo per casa', 100, (i) => router.home(day, any(i), seconds('20:00')));
 time('Incontro tra tre persone', 100, (i) => router.meet(day, [any(i), any(i + 1), any(i + 2)], seconds('18:30')));
 const plan = router.day(day);
 console.log(`Giornata: ${plan.trips} corse, ${plan.count} passaggi da una fermata alla successiva, ${router.near.length} tratti a piedi`);

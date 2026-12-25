@@ -12,7 +12,7 @@ export function makeStrip(element, { change, grab }) {
   const sign = pole.querySelector('span');
   const hours = element.querySelector('.hours');
   const pen = canvas.getContext('2d');
-  let width = 0, height = 0, time = 0, date = new Date(0), buses = null;
+  let width = 0, height = 0, time = 0, date = new Date(0), buses = null, verb = '';
 
   const x = (seconds) => ((seconds - BEGINS) / (ENDS - BEGINS)) * width;
 
@@ -40,7 +40,7 @@ export function makeStrip(element, { change, grab }) {
 
   function put() {
     pole.style.transform = `translateX(${x(time).toFixed(1)}px)`;
-    sign.textContent = clock(time);
+    sign.textContent = verb + clock(time);
     const half = sign.offsetWidth / 2;
     sign.style.translate = `${Math.max(half - x(time), Math.min(0, width - half - x(time)))}px 0`;
     pole.setAttribute('aria-valuenow', Math.round(time / 60));
@@ -87,6 +87,12 @@ export function makeStrip(element, { change, grab }) {
     },
     set time(seconds) {
       time = seconds;
+      put();
+    },
+    /** What happens at that hour, written on the pole and told to those who can't see it. */
+    says(text, label) {
+      verb = text;
+      pole.ariaLabel = label;
       put();
     },
     show(newDate, newBuses) {

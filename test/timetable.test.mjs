@@ -55,12 +55,13 @@ test('le corse su prenotazione non ci sono', { skip }, () => {
 });
 
 test('l’ultimo per casa: partendo a quell’ora si arriva, un minuto dopo no', () => {
-  const day = date('2027-01-16'), end = 28 * 3600;
-  for (const home of [9242, 100, 120104, 600935].map(stop)) {
-    const latest = router.lastHome(day, home);
+  const day = date('2027-01-16');
+  for (const [code, end] of [[9242, 28], [100, 20], [100, 8.5], [120104, 20], [600935, 24.25], [100, 28]].map(([code, hour]) => [code, hour * 3600])) {
+    const home = stop(code);
+    const { latest } = router.home(day, home, end);
     let checked = 0;
     for (let i = home % 97; i < latest.length; i += 397) {
-      if (latest[i] < 0 || latest[i] >= end) continue;
+      if (latest[i] < 0 || i === home) continue;
       const time = latest[i], left = end - time;
       const last = router.journey(day, i, time, home, left);
       assert.ok(last && last.arrives <= end, `fermata ${network.stops.code[i]} alle ${clock(time)}`);

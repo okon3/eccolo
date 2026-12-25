@@ -1,6 +1,6 @@
 // Does the sums away from the page, so the map never waits for them.
 import { load } from './bytes.js';
-import { NIGHT_ENDS, Router } from './router.js';
+import { Router } from './router.js';
 import { Timetable } from './timetable.js';
 
 const table = load(new URL('../data/timetable.pack', import.meta.url));
@@ -12,12 +12,10 @@ const answers = {
     return { minutes, enter, leave, board: router.board(day, stop, time) };
   },
   meet: ({ day, stops, time }) => router.meet(day, stops, time),
-  home: ({ day, stop }) => ({ latest: router.lastHome(day, stop) }),
+  home: ({ day, stop, time }) => router.home(day, stop, time),
   journey: ({ day, from, to, time, horizon }) => ({ journey: router.journey(day, from, time, to, horizon) }),
-  /** From one stop, on the way home: the last journey possible. */
-  last({ day, from, home, latest }) {
-    return { journey: router.journey(day, from, latest, home, NIGHT_ENDS - latest) };
-  },
+  /** From one stop, the last journey that is home in time. */
+  last: ({ day, from, home, latest, time }) => ({ journey: router.journey(day, from, latest, home, Math.floor(time) - latest) }),
   board: ({ day, stop, time }) => router.board(day, stop, time),
   traffic: ({ day }) => ({ buses: router.traffic(day) }),
   /** Every movement of a date, for the film of the day. A bus stays at a stop until it leaves again. */

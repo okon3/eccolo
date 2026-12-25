@@ -47,6 +47,7 @@ try {
   results.push(await measure('Il tempo scorre', `(n) => { if (n < 0 || n === 550) document.querySelector('#play').click() }`, 5));
   results.push(await measure('La mappa si deforma', `(n) => { if (n < 0) ${mode('tempo')}; if (n === 180) ${mode('arrivo')} }`, 5));
   results.push(await measure('La città che respira', `(n) => { if (n < 0) { ${mode('tempo')}; document.querySelector('#play').click(); } }`, 6));
+  results.push(await measure('Verso casa, il tempo scorre', `(n) => { if (n < 0) { ${mode('casa')}; document.querySelector('.pole').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' })); document.querySelector('#play').click(); } }`, 6));
   results.push(await measure('Una giornata, ora di punta', `(n) => { if (n < 0) ${mode('giornata')} }`, 9));
   console.log(`${phone ? `Telefono simulato 390×844, 3x, processore ${slowdown} volte più lento` : 'Schermo 1440×900'}`);
   for (const r of results) console.log(`${r.label.padEnd(28)} ${r.fps.toFixed(0).padStart(3)} fps, 95% dei fotogrammi sotto ${r.slow.toFixed(1)} ms, ${r.late} oltre 34 ms, lavoro ${r.work.toFixed(1)} ms${r.answers ? `; ${r.answers} ricalcoli, risposta in ${r.answer.toFixed(1)} ms (95% sotto ${r.worst.toFixed(1)}), ${r.lit} fermate accese alla fine` : ''}`);

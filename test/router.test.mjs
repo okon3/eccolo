@@ -115,12 +115,32 @@ test('the last bus home', () => {
     [2, [C, D], ['23:11', '23:15'], [0]],
     [2, [C, D], ['23:30', '23:35'], [0]],
   ]);
-  const latest = router.lastHome(0, D);
+  const { latest } = router.home(0, D, seconds('28:00'));
   assert.equal(latest[A], seconds('23:00'));
   assert.equal(latest[C], seconds('23:30'));
   assert.equal(latest[F], seconds('23:30') - 104);
   assert.equal(latest[E], -1);
   assert.equal(latest[D], seconds('28:00'));
+});
+
+test('home by the hour you say', () => {
+  const router = network([
+    [1, [A, B, C], ['20:00', '20:05', '20:10'], [0]],
+    [1, [A, B, C], ['23:00', '23:05', '23:10'], [0]],
+    [2, [C, D], ['20:12', '20:16'], [0]],
+    [2, [C, D], ['23:11', '23:15'], [0]],
+    [2, [C, D], ['23:30', '23:35'], [0]],
+  ]);
+  const by = (hour) => router.home(0, D, seconds(hour));
+  assert.deepEqual([A, B, C].map((stop) => by('23:20').latest[stop]), ['23:00', '23:05', '23:11'].map(seconds));
+  assert.deepEqual([A, B, C].map((stop) => by('23:20').minutes[stop]), [20, 15, 9]);
+  assert.equal(by('23:15').latest[A], seconds('23:00'), 'just in time');
+  assert.equal(by('23:14').latest[A], seconds('20:00'), 'a minute less, and it is the bus of three hours before');
+  assert.equal(by('20:15').latest[A], -1);
+  // The roads of those journeys, and only those, counted back from the hour.
+  const { enter, leave } = by('23:20');
+  const lit = [...enter.keys()].filter((link) => enter[link] < Infinity).map((link) => [enter[link], leave[link]]);
+  assert.deepEqual(lit.sort((a, b) => b[0] - a[0]), [[20, 15], [15, 10], [9, 5]]);
 });
 
 test('meeting where the last one arrives first', () => {

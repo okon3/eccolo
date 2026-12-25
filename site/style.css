@@ -520,6 +520,7 @@ footer {
   background: var(--ink);
   font-weight: 750;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ---- Panels ---- */
@@ -580,6 +581,9 @@ footer {
 }
 .kinds:last-child {
   margin-bottom: -0.4rem;
+}
+label + .kinds {
+  margin-top: 0.7rem;
 }
 .kinds button {
   display: flex;

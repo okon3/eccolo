@@ -17,9 +17,6 @@ const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value))
 const $ = (selector) => document.querySelector(selector);
 const NEVER = 1e6; // Minutes to a stop you can't reach. Shaders don't like infinity.
 const STEPS = [10, 20, 30, 45, 60, 90];
-const NIGHT_ENDS = 28 * 60;
-const HOME_STEPS = [1, 0, 23, 22, 21]; // The hours at which the last bus home changes colour.
-const HOME_BREAKS = [180, 240, 300, 360, 420]; // The same, in minutes before four in the morning.
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const canvas = $('#map');
 
@@ -85,6 +82,8 @@ function present() {
   const night = h < 4 ? 1 : 0;
   return { day: Math.round((Date.parse(date) - firstDay) / 86_400_000) - night, time: h * 3600 + m * 60 + s + night * 86_400 };
 }
+/** An hour on the clock, in the day that ends at four in the morning. */
+const inDay = (h, m) => (h * 60 + m) * 60 + (h < 4 ? 86_400 : 0);
 /** Whether the timetables we have say anything about today. */
 const covered = () => present().day >= 0 && present().day <= lastDay;
 const today = () => clamp(present().day, 0, lastDay);
@@ -100,14 +99,20 @@ const state = {
   others: [], // Who else is coming, in the view for meeting.
   day: 0,
   time: 0,
-  live: true, // The hour is the one on the wall, and moves with it.
+  live: true, // The hour is the one on the wall, and moves with it. On the way home, it is one that makes sense from now.
   limit: 45,
   pinned: false,
   target: -1, // Where you want to go: under the mouse, or tapped.
   hovered: -1,
 };
-// The film of the day has an hour of its own; the other views share theirs. This is the one not in use.
-let aside = { time: still.matches ? 8 * 3600 : BEGINS + 1800, live: false };
+/** When to be home, until you say it: at the end of an hour, with at least another one to get there. */
+const evening = () => {
+  const { day, time } = present();
+  return { day, time: Math.min(ENDS - 60, (Math.ceil(time / 3600) + 1) * 3600) };
+};
+// The film of the day has an hour of its own, and so has the way home, where it is the hour you arrive. The other views share theirs.
+const hours = { giornata: { time: still.matches ? 8 * 3600 : BEGINS + 1800, live: false }, casa: {}, partenza: {} };
+const hourOf = (mode) => (mode in hours ? mode : 'partenza');
 
 function readAddress() {
   const said = new URLSearchParams(location.hash.slice(1));
@@ -123,10 +128,11 @@ function readAddress() {
   const [h, m] = (said.get('ora') ?? '').split(':').map(Number);
   const timed = h >= 0 && h < 24 && m >= 0 && m < 60;
   state.day = dated ? day : covered() ? today() : nextOf('S');
-  state.time = present().time;
-  state.live = !dated && !timed && covered();
-  if (state.mode === 'giornata') [state.time, state.live, aside] = [aside.time, false, { time: state.time, live: state.live }];
-  if (timed) state.time = (h * 60 + m) * 60 + (h < 4 ? 86_400 : 0);
+  const live = !dated && covered();
+  hours.partenza = { time: present().time, live };
+  hours.casa = { time: evening().time, live };
+  if (timed) hours[hourOf(state.mode)] = { time: inDay(h, m), live: false };
+  Object.assign(state, hours[hourOf(state.mode)]);
   if (STEPS.includes(Number(said.get('entro')))) state.limit = Number(said.get('entro'));
 }
 readAddress();
@@ -136,7 +142,7 @@ function writeAddress() {
   addressTimer = setTimeout(() => {
     const parts = [['vista', state.mode], ['fermata', stops.code[state.stop]]];
     if (!state.live) parts.push(['giorno', toISO(dateOf(state.day))], ['ora', clock(state.time)]); // Otherwise: whenever you open it.
-    if (state.mode !== 'casa' && state.mode !== 'giornata') parts.push(['entro', state.limit]);
+    if (state.mode === 'arrivo' || state.mode === 'tempo') parts.push(['entro', state.limit]);
     if (state.mode === 'incontro' && state.others.length) parts.push(['con', state.others.map((stop) => stops.code[stop]).join(',')]);
     history.replaceState(null, '', `#${parts.map((part) => part.join('=')).join('&')}`);
   }, 500);
@@ -211,7 +217,7 @@ function compute(restart, ripple = restart) {
       if (pulse.answers.length < 5000) pulse.answers.push(performance.now() - asked);
       if (state.mode === 'tempo') stage.time(stop, light.minutes, ripple);
       write();
-    });
+    }, !restart);
   } else if (mode === 'incontro') {
     lightQuestion.ask('meet', { day, stops: sources(), time }, (result) => {
       light.result = { ...result, sources: sources() };
@@ -219,16 +225,16 @@ function compute(restart, ripple = restart) {
       write();
       route();
       if (restart) measureWords(true);
-    });
+    }, !restart);
   } else {
-    // The last bus home doesn't depend on the hour: the hour only says who is still in time.
-    lightQuestion.ask('home', { day, stop }, ({ latest }) => {
-      const value = Float32Array.from(latest, (seconds) => (seconds < 0 ? NEVER : NIGHT_ENDS - seconds / 60));
-      light.result = { latest, stop };
-      shine({ minutes: value, enter: Float32Array.from(links.from, (i) => value[i]), leave: Float32Array.from(links.to, (i) => value[i]) }, restart);
-      light.clock = 1e5;
+    // Time runs backwards: from home, to when you have to leave everywhere else.
+    lightQuestion.ask('home', { day, stop, time }, (result) => {
+      light.result = { ...result, stop, time };
+      shine(result, restart);
       write();
-    });
+      route();
+    }, !restart);
+    return;
   }
   route();
 }
@@ -256,8 +262,7 @@ function route() {
   if (mode === 'casa') {
     const latest = light.result?.latest?.[target] ?? -1;
     if (latest < 0) return clear();
-    // Those who can walk home have no last bus: they leave when they like.
-    routeQuestion.ask('last', { day, from: target, home: stop, latest: latest >= NIGHT_ENDS * 60 ? time : latest }, ({ journey }) => show(journey && [journey], target));
+    routeQuestion.ask('last', { day, from: target, home: stop, latest, time: light.result.time }, ({ journey }) => show(journey && [journey], target));
   } else {
     routeQuestion.ask('journey', { day, from: stop, to: target, time }, ({ journey }) => show(journey && [journey], target));
   }
@@ -279,6 +284,7 @@ const text = makeText({
   act: {
     find: (button) => openPanel($('#find'), button),
     when: (button) => openPanel($('#when'), button),
+    hour: (button) => openPanel($('#hour'), button),
     long: (button) => openPanel($('#long'), button),
     remove: (stop) => toggle(stop),
   },
@@ -291,7 +297,7 @@ const HINTS = {
       : s.pinned ? 'Passa su un’altra fermata per vedere come ci arrivi, cliccala per partire da lì. Per lasciare la partenza cliccala di nuovo, o premi Esc.' : 'Passa su una fermata per partire da lì. Un clic la tiene ferma.',
   tempo: () => (touch.matches ? 'Tocca una fermata per vedere come ci arrivi.' : 'Clicca una fermata per metterla al centro. Fai scorrere la giornata e guarda la città respirare.'),
   incontro: (s) => (s.others.length ? (touch.matches ? 'Tocca per aggiungere qualcuno, fino a cinque.' : 'Clicca per aggiungere qualcuno, fino a cinque. Passa su una fermata per vedere quanto ci mette ciascuno.') : `${touch.matches ? 'Tocca' : 'Clicca'} sulla mappa la fermata da cui parte.`),
-  casa: () => `Le fermate si spengono quando passa l’ultimo autobus che ti riporta a casa. ${touch.matches ? 'Tocca' : 'Passa su'} una fermata per sapere qual è.`,
+  casa: () => `${touch.matches ? 'Tocca' : 'Passa su'} una fermata per vedere l’ultimo autobus che ti porta a casa in tempo. L’ora si cambia nella frase o sulla striscia in basso.`,
   giornata: () => '',
 };
 
@@ -314,14 +320,14 @@ function write() {
     const [journey] = shown.journeys;
     const heading =
       mode === 'casa'
-        ? light.result.latest[shown.to] >= NIGHT_ENDS * 60 ? `Da ${stops.name(shown.to)} torni a piedi` : `Da ${stops.name(shown.to)} l’ultima possibilità è alle ${clock(journey.leaves)}`
+        ? `Da ${stops.name(shown.to)} l’ultima partenza ${gone(journey.leaves) ? 'era' : 'è'} alle ${clock(journey.leaves)}`
         : `A ${stops.name(shown.to)} in ${inMinutes((journey.arrives - journey.leaves) / 60)}`;
     changed = text.journey(journey, { from: state.stop, title: heading, action: touch.matches ? { text: mode === 'casa' ? 'Casa è qui' : 'Parti da qui', run: () => choose(shown.to) } : null }) || changed;
   } else changed = text.none() || changed;
 
   tick();
   if (others.length && mode === 'incontro' && best >= 0) text.number('meet', clock(state.time + light.minutes[best] * 60));
-  const away = !state.live && covered();
+  const away = !state.live && covered() && mode !== 'casa'; // Nobody has to be home right now.
   if ($('#now').hidden === away) {
     $('#now').hidden = !away;
     changed = true;
@@ -330,12 +336,14 @@ function write() {
   writeAddress();
 }
 
+/** Whether it is too late to leave at that hour. */
+const gone = (time) => state.day === present().day && time < present().time;
 /** The numbers that follow the light and the hour. */
 function tick() {
   const { mode, time, limit } = state;
   text.number('time', clock(time));
   if (mode === 'arrivo') text.number('count', text.count(Math.max(0, within(Math.min(light.clock, limit)) - 1)), text.count(Math.max(0, within(limit) - 1)));
-  if (mode === 'casa') text.number('count', text.count(within(NIGHT_ENDS - time / 60)));
+  if (mode === 'casa') keyOf(mode).forEach((label, i) => legend.children[i].textContent !== label && (legend.children[i].textContent = label));
   if (mode === 'giornata') text.number('buses', `${number(film.ready ? film.count : strip.buses(time))} mezzi`);
 }
 
@@ -376,8 +384,9 @@ function measureWords(regroup = false) {
 
 function openPanel(panel, button) {
   const box = button.getBoundingClientRect();
-  Object.assign(panel.style, { top: `${Math.min(box.bottom + 8, innerHeight * 0.5)}px`, left: `${clamp(box.left, 12, Math.max(12, innerWidth - 380))}px` });
+  panel.style.left = `${clamp(box.left, 12, Math.max(12, innerWidth - 380))}px`;
   panel.showPopover();
+  panel.style.top = `${Math.max(12, Math.min(box.bottom + 8, innerHeight * 0.5, innerHeight - panel.offsetHeight - 12))}px`;
 }
 makeSearch($('#find'), { stops, choose: (stop) => choose(stop, true) });
 fillFacts($('#facts'), network, COUNT);
@@ -409,9 +418,47 @@ picker.addEventListener('change', () => {
   if (day >= 0 && day <= lastDay) setDay(day);
 });
 
+// The hour can be written, or chosen from the strip at the bottom.
+const LEAVE = ['Parti alle ', 'Ora di partenza', 'A che ora parti?'];
+const HOUR = { arrivo: LEAVE, tempo: LEAVE, incontro: ['Partite alle ', 'Ora di partenza', 'A che ora partite?'], casa: ['A casa alle ', 'Ora in cui essere a casa', 'A che ora vuoi essere a casa?'], giornata: ['', 'Ora', 'Che ora vuoi vedere?'] };
+const HOME_HOURS = [[13, 'per pranzo'], [20, 'per cena'], [0, 'a mezzanotte'], [2, 'a notte fonda']];
+const written = $('#hour input');
+function pickHour(time) {
+  state.live = false;
+  setTime(time);
+}
+$('#hour').addEventListener('beforetoggle', ({ newState }) => {
+  if (newState !== 'open') return;
+  play(false);
+  written.value = clock(state.time).padStart(5, '0');
+  $('#hour label span').textContent = HOUR[state.mode][2];
+  const now = covered() ? [['Adesso', clock(present().time), state.live, backToNow]] : [];
+  const choices = state.mode === 'casa' ? HOME_HOURS.map(([h, about]) => [clock(inDay(h, 0)), about, state.time === inDay(h, 0), () => pickHour(inDay(h, 0))]) : now;
+  $('#hour .kinds').replaceChildren(
+    ...choices.map(([name, about, pressed, run]) => {
+      const button = document.createElement('button');
+      const note = document.createElement('span');
+      note.textContent = about;
+      button.type = 'button';
+      button.ariaPressed = pressed;
+      button.append(name, note);
+      button.addEventListener('click', () => {
+        $('#hour').hidePopover();
+        run();
+      });
+      return button;
+    }),
+  );
+});
+$('#hour').addEventListener('toggle', ({ newState }) => newState === 'open' && !touch.matches && written.focus()); // Ready to be typed over.
+written.addEventListener('input', () => {
+  if (written.value) pickHour(inDay(...written.value.split(':').map(Number)));
+});
+written.addEventListener('keydown', (event) => event.key === 'Enter' && $('#hour').hidePopover());
+
 function setDay(day) {
   state.day = day;
-  state.live = aside.live = false;
+  for (const one of [state, ...Object.values(hours)]) one.live = false;
   compute(true);
   loadDay();
   write();
@@ -468,16 +515,19 @@ function markLegend() {
     button.className = STEPS[i] > state.limit ? 'past' : '';
   });
 }
+/** Where the colours only explain the map, and there is nothing to choose. */
+const keyOf = (mode) => ({ incontro: ['0', ...STEPS.slice(0, 4).map(String), `oltre ${STEPS[4]}`], casa: ['prima', ...STEPS.slice(0, 5).reverse().map((step) => clock(state.time - step * 60))] })[mode];
 function drawLegend() {
   const { mode } = state;
   $('#reach').hidden = mode === 'giornata';
-  $('#ask').textContent = mode === 'casa' ? 'A che ora passa l’ultimo per casa' : mode === 'incontro' ? 'Quanto tempo avete?' : 'Quanto tempo hai?';
-  if (mode === 'casa') {
+  $('#ask').textContent = mode === 'casa' ? 'A che ora devi partire, al più tardi' : mode === 'incontro' ? 'Tra quanti minuti siete tutti lì' : 'Quanto tempo hai?';
+  const key = keyOf(mode);
+  if (key) {
     legend.replaceChildren(
-      ...['prima', '21', '22', '23', '0', 'dopo l’1'].map((label, i) => {
+      ...key.map((label, i) => {
         const piece = document.createElement('span');
         piece.className = 'piece';
-        piece.style.cssText = `--c:var(--c${5 - i});flex:1`;
+        piece.style.cssText = `--c:var(--c${mode === 'casa' ? 5 - i : i});flex:1`;
         piece.textContent = label;
         return piece;
       }),
@@ -518,23 +568,25 @@ legend.addEventListener('pointermove', (event) => {
 let playing = false;
 const strip = makeStrip($('#strip .day'), {
   grab: () => play(false),
-  change(time) {
-    state.live = false;
-    setTime(time);
-  },
+  change: pickHour,
 });
+let relit = 0;
 function setTime(time) {
   const midnight = state.time < 86_400 !== time < 86_400;
   state.time = time;
   strip.time = time;
   awake = true;
-  if (state.mode === 'arrivo' || state.mode === 'tempo' || state.mode === 'incontro') compute(false);
+  // While the day plays the pole moves at every frame; thirty lights a second are enough, and a phone can keep up.
+  if (state.mode !== 'giornata' && (!playing || performance.now() - relit > 30)) {
+    relit = performance.now();
+    compute(false);
+  }
   tick();
   if (!playing || midnight) write();
 }
 /** While nobody touches the hour, it is the one on the wall: a new light every minute, buses that move every second. */
 function keepUp() {
-  if (!state.live || document.hidden) return;
+  if (!state.live || document.hidden || state.mode === 'casa') return;
   const { day, time } = present();
   if (day > lastDay) return;
   const same = day === state.day;
@@ -545,20 +597,23 @@ function keepUp() {
   compute(false);
   loadDay();
 }
-$('#now').addEventListener('click', () => {
+function backToNow() {
   play(false);
   state.live = true;
   keepUp();
   write();
+}
+$('#now').addEventListener('click', () => {
+  backToNow();
   $('.pole').focus({ preventScroll: true });
 });
 /** Sixty seconds for a day of buses; the other views go slower, to give time to look. */
-const pace = () => (state.mode === 'giornata' ? 1440 : state.mode === 'casa' ? 1100 : 900);
+const pace = () => (state.mode === 'giornata' ? 1440 : 900);
 function play(on) {
   if (playing === on) return;
   playing = on;
   if (on) state.live = false;
-  if (on && state.time >= ENDS - 120) setTime(state.mode === 'casa' ? 20 * 3600 : BEGINS);
+  if (on && state.time >= ENDS - 120) setTime(BEGINS);
   $('#play').ariaPressed = on;
   $('#play').ariaLabel = on ? 'Ferma il tempo' : 'Fai scorrere il tempo';
   awake = true;
@@ -576,9 +631,10 @@ function setMode(mode, first) {
   const previous = state.mode;
   if (mode === previous && !first) return;
   play(false);
-  if ((mode === 'giornata') !== (previous === 'giornata')) {
-    [state.time, state.live, aside] = [aside.time, aside.live, { time: state.time, live: state.live }];
-    if (state.live) Object.assign(state, present());
+  if (hourOf(mode) !== hourOf(previous)) {
+    hours[hourOf(previous)] = { time: state.time, live: state.live };
+    Object.assign(state, hours[hourOf(mode)]);
+    if (state.live) Object.assign(state, mode === 'casa' ? evening() : present());
   }
   state.mode = mode;
   state.target = -1;
@@ -589,6 +645,7 @@ function setMode(mode, first) {
   }
   light.result = null;
   strip.time = state.time;
+  strip.says(...HOUR[mode].slice(0, 2));
   drawLegend();
   if (previous === 'tempo' && mode !== 'tempo') {
     stage.world();
@@ -812,7 +869,7 @@ function placeSign() {
   if (mode === 'giornata') next = board.stop === at ? board.next.filter(({ leaves }) => leaves >= time) : [];
   else if (mode === 'casa') {
     const latest = result?.latest?.[at] ?? -2;
-    note = at === stop ? 'Casa' : latest === -2 ? '' : latest < 0 ? 'Da qui non si torna in autobus' : latest >= NIGHT_ENDS * 60 ? 'Torni a piedi quando vuoi' : `Ultima possibilità alle ${clock(latest)}`;
+    note = at === stop ? `A casa alle ${clock(time)}` : latest === -2 ? '' : latest < 0 ? 'Da qui non arrivi in tempo' : `${gone(latest) ? 'L’ultima partenza era' : 'Ultima partenza'} alle ${clock(latest)}`;
   } else if (mode === 'incontro') note = light.minutes[at] < NEVER ? `${state.others.length ? 'Tutti qui' : 'Qui'} alle ${clock(time + light.minutes[at] * 60)}` : result ? 'Qualcuno non ci arriva' : '';
   else if (at === stop) next = result?.stop === stop ? result.board.next : [];
   else note = light.minutes[at] < NEVER ? `${inMinutes(light.minutes[at])}, alle ${clock(time + light.minutes[at] * 60)}` : 'Oltre un’ora e mezza';
@@ -902,19 +959,19 @@ function draw(colours) {
   } else if (mode !== 'giornata') pin(stop, 7, 3, lit);
   if (target >= 0) pin(target, 6, 3, mode === 'giornata' ? lit : colours.ground);
 
-  const home = mode === 'casa', time_ = mode === 'tempo';
+  const time_ = mode === 'tempo';
   painter.draw(
     {
       camera: [camera.now.x, camera.now.y, scale],
       centre: [camera.centre.x, camera.centre.y],
       ramp: (mode === 'giornata' ? [colours.trail, ...colours.ramp.slice(1)] : colours.ramp).flat(),
-      breaks: home ? HOME_BREAKS : STEPS.slice(0, 5),
+      breaks: STEPS.slice(0, 5),
       kind: mode === 'giornata' ? 1 : 0,
-      clock: mode === 'giornata' ? time : home ? Math.min(light.clock, NIGHT_ENDS - time / 60) : light.clock,
+      clock: mode === 'giornata' ? time : light.clock,
       clockBefore: light.clockBefore,
       before: light.before,
-      limit: mode === 'casa' || mode === 'giornata' ? 1e5 : limit,
-      dim: shown && mode !== 'casa' ? 0.55 : shown ? 0.35 : 0,
+      limit: mode === 'arrivo' || mode === 'tempo' ? limit : 1e5,
+      dim: shown ? 0.55 : 0,
       fade: 540,
       bare,
       ground: colours.ground,
@@ -963,8 +1020,8 @@ function frame(seconds) {
   }
   const horizon = Math.max(light.longest, 60) + 8;
   if (light.clock < horizon && light.result) {
-    // The first minutes slowly, to see the bus set off; then faster and faster.
-    light.clock += seconds * (13 + light.clock * 0.55);
+    // The first minutes slowly, to see the bus set off; then faster and faster. On the way home some have to leave many hours before.
+    light.clock += seconds * (13 + light.clock * (light.clock > 90 ? 2 : 0.55));
     if (light.clock >= horizon) light.clock = 1e5;
     tick();
     busy = true;

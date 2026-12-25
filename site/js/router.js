@@ -10,7 +10,6 @@ export const WALK = {
   change: 60, // Seconds to get off one bus and onto the next.
 };
 export const HORIZON = 90 * 60; // Past an hour and a half, you are travelling rather than getting around.
-export const NIGHT_ENDS = 28 * 3600; // Four in the morning: whoever isn't home by then waits for the first bus.
 
 /** Timetables are read by the second, but while the day plays the hour falls in between. */
 const whole = Math.ceil;
@@ -89,6 +88,7 @@ export class Router {
     arrive[source] = ready[source] = time;
     for (let k = nearFrom[source]; k < nearFrom[source + 1]; k++) {
       const stop = near[k];
+      if (nearSeconds[k] > horizon) continue;
       arrive[stop] = ready[stop] = time + nearSeconds[k];
       arriveBy[stop] = readyBy[stop] = leg(-1 - source, stop, -1);
     }
@@ -242,37 +242,55 @@ export class Router {
   }
 
   /**
-   * The last moment you can leave each stop and still be `home` before the night ends, in seconds from
-   * midnight; -1 if you can't, `until` if you can always walk. The same scan, read backwards.
+   * The same scan, read backwards: the last moment you can leave each stop and be `home` by `until`, in seconds
+   * from midnight, or -1. The minutes are counted back from `until`: how long before you have to leave each stop,
+   * and when the buses of those last journeys enter and leave each piece of road.
    */
-  lastHome(day, home, until = NIGHT_ENDS) {
+  home(day, home, until) {
+    until = Math.floor(until);
     const plan = this.day(day);
     const { nearFrom, near, nearSeconds } = this;
     const latest = new Int32Array(this.count).fill(-1);
     const alight = new Int32Array(this.count).fill(-1); // The last moment to get off a bus here.
     const caught = new Uint8Array(plan.trips);
+    const unlit = new Int32Array(plan.trips); // Of a bus that takes you home, the last piece of road not marked yet.
     const boarded = new Uint8Array(this.count);
+    const enter = new Float32Array(this.links.count).fill(Infinity);
+    const leave = new Float32Array(this.links.count).fill(Infinity);
     latest[home] = alight[home] = until;
     for (let k = nearFrom[home]; k < nearFrom[home + 1]; k++) latest[near[k]] = alight[near[k]] = until - nearSeconds[k];
-    const always = latest.slice();
     for (let c = plan.begins[Math.min(until, plan.begins.length - 1)] - 1; c >= 0; c--) {
-      if (!caught[plan.trip[c]]) {
+      const bus = plan.trip[c];
+      if (!caught[bus]) {
         if (plan.arrive[c] > alight[plan.to[c]]) continue;
-        caught[plan.trip[c]] = 1;
+        caught[bus] = 1;
+        unlit[bus] = c;
       }
       const stop = plan.from[c], when = plan.depart[c];
       if (boarded[stop]) continue; // Reading backwards, the first bus found is the last one.
       boarded[stop] = 1;
-      if (when > latest[stop]) latest[stop] = when;
+      let useful = when > latest[stop];
+      if (useful) latest[stop] = when;
       if (when - WALK.change > alight[stop]) alight[stop] = when - WALK.change;
       for (let k = nearFrom[stop]; k < nearFrom[stop + 1]; k++) {
-        const near_ = near[k], leave = when - nearSeconds[k];
-        if (leave > latest[near_]) latest[near_] = leave;
-        if (leave - WALK.change > alight[near_]) alight[near_] = leave - WALK.change;
+        const near_ = near[k], sets = when - nearSeconds[k];
+        if (sets > latest[near_]) {
+          latest[near_] = sets;
+          useful = true;
+        }
+        if (sets - WALK.change > alight[near_]) alight[near_] = sets - WALK.change;
       }
+      if (!useful) continue; // Sooner on foot.
+      for (let at = unlit[bus]; at >= c; at = plan.before[at]) {
+        const link = plan.link[at], minutes = (until - plan.depart[at]) / 60;
+        if (minutes < enter[link]) {
+          enter[link] = minutes;
+          leave[link] = (until - plan.arrive[at]) / 60;
+        }
+      }
+      unlit[bus] = plan.before[c];
     }
-    for (let i = 0; i < this.count; i++) if (always[i] >= 0) latest[i] = until;
-    return latest;
+    return { latest, minutes: Float32Array.from(latest, (when) => (when < 0 ? Infinity : (until - when) / 60)), enter, leave };
   }
 
   /** The next buses at a stop: one for each line and direction, within `span` seconds. */

@@ -20,7 +20,11 @@ export function makeOracle() {
       worker.postMessage({ id: last, kind, ...question });
     });
 
-  /** Moving the mouse asks faster than anyone can look: one question at a time, and the ones in between are dropped. */
+  /**
+   * Moving the mouse asks faster than anyone can look: one question at a time, and the ones in between are dropped.
+   * `passing`: only the hour has moved on since the question before, whose answer is still worth showing. While the
+   * day plays there is a new question at every frame: on a slow phone no answer would ever be the latest.
+   */
   function follow() {
     let busy = false, next = null, turn = 0;
     const run = async () => {
@@ -34,8 +38,9 @@ export function makeOracle() {
       busy = false;
     };
     return {
-      ask(kind, question, use) {
-        next = { kind, question, use: (result, fresh) => fresh && use(result), mine: ++turn };
+      ask(kind, question, use, passing = false) {
+        if (!passing) turn++;
+        next = { kind, question, use: (result, fresh) => fresh && use(result), mine: turn };
         if (!busy) run();
       },
       cancel() {
