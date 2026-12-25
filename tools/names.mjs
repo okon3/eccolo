@@ -11,6 +11,16 @@ export function readable(text) {
   return text
     .replace(/[`´]/g, "'")
     .replace(/@/g, '')
+    // Garbled in the original: accents, commas, plus signs. FORNACE2 is the second pole of FORNACE.
+    .replace(/CITT[^\x00-\x7f]+/g, "CITTA'")
+    .replace(/(?<=\p{L})\+â[^\s\d]*/giu, "A'")
+    .replace(/(?<=\p{L})\+Æ/gu, "O'")
+    .replace(/LOCALIT\?/g, "LOCALITA'")
+    .replace(/(\d)_(\d)/g, '$1+$2')
+    .replace(/_/g, ' ')
+    .replace(/ N\. ?\?+/g, '')
+    .replace(/\[ ?(.*?) ?\]/g, '($1)')
+    .replace(/(\p{L}{4,}\??)\d$/u, '$1')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[\p{L}\d]+('?)/gu, (word, apostrophe, at) => {

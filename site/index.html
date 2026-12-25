@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Fermate: dove arrivi in autobus da Bologna e Ferrara</title>
+    <meta name="description" content="Passa su una fermata TPER e guarda dove arrivi, minuto per minuto, con gli orari veri.">
+    <meta name="theme-color" content="#bddcee">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/encode-sans.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <canvas id="map" tabindex="0" aria-label="Mappa delle fermate. Per scegliere una fermata da tastiera usa il nome nella frase."></canvas>
+    <canvas id="names" aria-hidden="true"></canvas>
+
+    <header data-words>
+      <nav aria-label="Vista">
+        <button type="button" data-mode="arrivo">Dove arrivo</button>
+        <button type="button" data-mode="tempo">Mappa del tempo</button>
+        <button type="button" data-mode="incontro">Troviamoci</button>
+        <button type="button" data-mode="casa">Ultimo per casa</button>
+        <button type="button" data-mode="giornata">Una giornata</button>
+      </nav>
+    </header>
+
+    <main>
+      <div id="say">
+        <h1 data-words>Carico le fermate e gli orari.</h1>
+        <p id="hint" data-words></p>
+        <div id="steps" data-words hidden></div>
+      </div>
+    </main>
+
+    <div id="sign" class="sign" hidden aria-hidden="true"></div>
+
+    <footer>
+      <div class="above">
+        <div id="legend" data-words role="group" aria-label="Minuti di viaggio"></div>
+        <button type="button" id="about" popovertarget="facts">Orari TPER, dati e limiti</button>
+      </div>
+      <div id="strip">
+        <button type="button" id="play" aria-pressed="false" aria-label="Fai scorrere il tempo">
+          <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path class="go" d="M5 2.5v15l12-7.5z"/><path class="stop" d="M4 3h4.4v14H4zM11.6 3H16v14h-4.4z"/></svg>
+        </button>
+        <div class="day">
+          <canvas></canvas>
+          <div class="hours" aria-hidden="true"></div>
+          <div class="pole" role="slider" tabindex="0" aria-label="Ora di partenza" aria-valuemin="240" aria-valuemax="1679"><span></span></div>
+        </div>
+      </div>
+    </footer>
+
+    <div id="find" popover class="panel">
+      <label for="search">Cerca una fermata, per nome o per codice</label>
+      <input id="search" type="search" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="found" aria-autocomplete="list">
+      <ul id="found" role="listbox" aria-label="Fermate trovate"></ul>
+    </div>
+
+    <div id="when" popover class="panel">
+      <div class="kinds"></div>
+      <label>Un altro giorno <input type="date"></label>
+    </div>
+
+    <div id="facts" popover class="panel facts"></div>
+  </body>
+</html>
