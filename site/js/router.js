@@ -460,6 +460,24 @@ export class Router {
     return { next: [...next.values()], over: over.sort((a, b) => b.last - a.last), absent };
   }
 
+  /** Of these stops, when the next bus of the day leaves (-1: there are no more) and whether there were any before. */
+  waits(day, stops, time) {
+    time = whole(time);
+    const plan = this.day(day);
+    const next = new Map(stops.map((stop) => [stop, { next: -1, before: false }]));
+    let missing = next.size;
+    for (let c = plan.begins[Math.min(BEGINS, time)]; c < plan.count && plan.depart[c] < ENDS && missing; c++) {
+      const it = next.get(plan.from[c]);
+      if (!it || it.next >= 0) continue;
+      if (plan.depart[c] < time) it.before = true;
+      else {
+        it.next = plan.depart[c];
+        missing--;
+      }
+    }
+    return stops.map((stop) => next.get(stop));
+  }
+
   /** What tells a stop from the one across the road: its lines, and where most of its buses go. */
   about(stop) {
     const ends = new Map(), lines = new Map();

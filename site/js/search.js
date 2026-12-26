@@ -92,7 +92,7 @@ export function makeSearch(panel, { stops, choose, nearby = () => null, about })
     if (!found[i]) return;
     const { stop } = found[i];
     panel.hidePopover();
-    choose(stop);
+    choose(stop, stops.code[stop] === input.value.trim()); // By its code: that very pole.
   }
   input.addEventListener('input', look);
   input.addEventListener('keydown', (event) => {

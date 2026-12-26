@@ -60,9 +60,18 @@ export function makeText({ stops, lines, act }) {
     });
     return it;
   };
+  /** The cross after a stop takes it away. It is drawn by the style: it's not a word of the sentence. */
+  const cross = (what, stop, run) => {
+    const it = choice('', run);
+    it.className = 'cross';
+    it.ariaLabel = `Togli la ${what}, ${stops.name(stop)}`;
+    return it;
+  };
   const parts = {
     stop: (stop) => choice(stops.name(stop), act.find),
     goal: (words) => choice(words, act.goal),
+    from: (stop) => [parts.stop(stop), cross('partenza', stop, act.noStart)],
+    to: (stop) => [parts.goal(stops.name(stop)), cross('destinazione', stop, act.noGoal)],
     day: (date, near) => choice(near || dayName(date), act.when),
     time() {
       live.time = choice('', act.hour);
@@ -79,9 +88,9 @@ export function makeText({ stops, lines, act }) {
   const sentences = {
     parti: (s) =>
       s.goal >= 0
-        ? ['Da ', parts.stop(s.stop), ' a ', parts.goal(stops.name(s.goal)), ', ', parts.day(s.date, s.near), ' alle ', parts.time(), '.']
-        : ['Da ', parts.stop(s.stop), ', ', parts.day(s.date, s.near), ' alle ', parts.time(), '. ', parts.goal('Dove\u00a0vai?')],
-    dove: (s) => (s.goal >= 0 ? ['Per andare a ', parts.goal(stops.name(s.goal)), ', da dove parti?'] : ['Da dove parti?']),
+        ? ['Da ', ...parts.from(s.stop), ' a ', ...parts.to(s.goal), ', ', parts.day(s.date, s.near), ' alle ', parts.time(), '.']
+        : ['Da ', ...parts.from(s.stop), ', ', parts.day(s.date, s.near), ' alle ', parts.time(), '. ', parts.goal('Dove\u00a0vai?')],
+    dove: (s) => (s.goal >= 0 ? ['Per andare a ', ...parts.to(s.goal), ', da dove parti?'] : ['Da dove parti?']),
     arrivo: (s) => ['Da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), ', in ', parts.long(s.limit), ' arrivi a ', parts.live('count')],
     tempo: (s) => ['La città a ', parts.long(s.limit), ' da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. Più lontano vuol dire più tempo.'],
     incontro: (s) =>
@@ -101,9 +110,9 @@ export function makeText({ stops, lines, act }) {
       const key = JSON.stringify([mode, state]);
       if (same(key, said)) return false;
       said = key;
-      const focused = document.activeElement?.closest?.('#say h1') ? [...title.querySelectorAll('.choice')].indexOf(document.activeElement) : -1;
+      const focused = document.activeElement?.closest?.('#say h1') ? [...title.querySelectorAll('[role=button]')].indexOf(document.activeElement) : -1;
       title.replaceChildren(...sentences[mode](state));
-      if (focused >= 0) title.querySelectorAll('.choice')[focused]?.focus();
+      if (focused >= 0) title.querySelectorAll('[role=button]')[focused]?.focus();
       return true;
     },
     /** `last`: what it will say in the end. Its room is kept, so that the sentence doesn't break elsewhere halfway. */

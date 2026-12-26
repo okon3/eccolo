@@ -51,6 +51,9 @@ const HELP = `globalThis.prova = {
 /** The page believes it is another moment. `later`, in the page, is how many minutes have gone by since. */
 const fake = (date) => `{ globalThis.later = 0; const Real = Date, gap = Real.parse('${date}') - Real.now(), now = () => Real.now() + gap + later * 60_000; globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [now()])); } static now() { return now(); } }; }`;
 
+/** Nobody to ask where the buses are. Our server remembers its answers for a while: what this test asks would be there for the next. */
+const TIMETABLE = `{ const real = fetch; globalThis.fetch = (what, ...rest) => (String(what).startsWith('passaggi') ? Promise.resolve(new Response('', { status: 404 })) : real(what, ...rest)); }`;
+
 let chrome, server;
 const opened = async (address, options) => {
   const tab = await chrome.tab(SITE + address, options);
@@ -79,7 +82,9 @@ const apart = (a, b, metres = 0) => Math.hypot(network.stops.x[a] - network.stop
 const twinsOf = (stop) => [...Array(count).keys()].filter((i) => i !== stop && network.stops.name[i] === network.stops.name[stop] && apart(i, stop) < 300);
 /** The stops closest to a point so many metres north of one. */
 const around = (stop, metres = 0) => [...Array(count).keys()].sort((a, b) => apart(a, stop, metres) - apart(b, stop, metres));
-const waysOf = (from, to, time = HOUR, day = school) => router.ways(day, from, twinsOf(to).includes(from) ? [to] : [to, ...twinsOf(to)], time, { many: 5 });
+/** To any pole of that name, or to that very one: the one touched on the map. */
+const waysOf = (from, to, time = HOUR, day = school, exact = false) => router.ways(day, from, exact || twinsOf(to).includes(from) ? [to] : [to, ...twinsOf(to)], time, { many: 5 });
+const waysTo = (from, to) => waysOf(from, to, HOUR, school, true);
 const ridesOf = (way) => way?.steps.filter(({ line }) => line !== undefined) ?? [];
 /** What the panel should list: one row for each journey. */
 const summary = (way) => `${clock(way.leaves)}–${clock(way.arrives)} ${ridesOf(way).map(({ line }) => lineOf(line)).join(' ')}`.trim();
@@ -636,7 +641,8 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.tap(...(await tab.run(`prova.at(${target})`)));
     await tab.until(`fermate.state.goal === ${target} && document.querySelectorAll('.ways button').length`);
     assert.equal(await tab.state('stop'), source, 'la partenza resta');
-    await tab.touch('#acts button', 1);
+    assert.equal(await tab.run(`document.querySelectorAll('.cross')[1].ariaLabel`), `Togli la destinazione, ${nameOf(target)}`);
+    await tab.touch('.cross', 1);
     await tab.until(`fermate.state.goal === -1 && prova.text('.board')`);
     await tab.lit();
     const scale = await tab.run('fermate.camera.goal.scale');
@@ -794,14 +800,14 @@ describe('il sito', { concurrency: 8 }, () => {
     let second = -1;
     for (const n of [0, 1]) {
       await tab.until('prova.settled()');
-      const goal = some(await tab.run('prova.pick(9)'), 40).find((i) => i !== second && ridesOf(waysOf(source, i).ways[0]).length === 2);
+      const goal = some(await tab.run('prova.pick(9)'), 40).find((i) => i !== second && ridesOf(waysTo(source, i).ways[0]).length === 2);
       assert.ok(goal, `nessuna fermata adatta, ${n}`);
       second = goal;
       await clicks(goal);
       await tab.until(`fermate.trip.to === ${goal} && document.querySelector('.legs')`);
       assert.equal(await tab.state('stop'), source, 'la partenza resta');
       assert.equal(await tab.title(), `Da ${nameOf(source)} a ${nameOf(goal)}, ${said(iso(school))} alle 8:30.`);
-      const { ways } = waysOf(source, goal);
+      const { ways } = waysTo(source, goal);
       assert.deepEqual(await listed(tab), ways.map(summary));
       const legs = await tab.text('.legs'), rides = ridesOf(ways[0]);
       for (const { line, from, to, leaves, arrives, links: road } of rides) for (const part of [nameOf(from), nameOf(to), `${clock(leaves)} ${lineOf(line)} verso `, clock(arrives), road.length === 1 ? '1 fermata' : `${road.length} fermate`]) assert.ok(legs.includes(part), `${part}: ${legs}`);
@@ -814,19 +820,20 @@ describe('il sito', { concurrency: 8 }, () => {
       pixels.forEach((n, i) => assert.ok(n > 900, `${nameOf(goal)}: della linea ${colours[i]} si vedono ${n} pixel`));
     }
     // Another of the journeys: the map follows.
-    const { ways } = waysOf(source, second);
+    const { ways } = waysTo(source, second);
+    await tab.run(`document.querySelectorAll('.ways button')[1].scrollIntoView({ block: 'nearest' })`);
     await tab.press('.ways button', 1);
     await tab.until('fermate.trip.open === 1');
     assert.equal(await tab.run(`document.querySelectorAll('.ways button')[1].ariaExpanded`), 'true');
     assert.ok((await tab.text('.legs')).includes(clock(ways[1].steps.at(-1).arrives)));
     await pause(600);
     const link = await tab.run('location.hash');
-    assert.ok(link.includes(`fermata=303&a=${network.stops.code[second]}`), link);
+    assert.ok(link.includes(`fermata=303&a=${network.stops.code[second]}&palo=esatto`), link);
     // Back to front, and out.
     await tab.press('#acts button', 0);
     await tab.until(`fermate.trip.from === ${second} && fermate.trip.to === ${source} && document.querySelector('.legs')`);
     assert.deepEqual(await listed(tab), waysOf(second, source).ways.map(summary));
-    await clicks(source);
+    await clicks(await tab.run('fermate.trip.ways[fermate.trip.open].steps.at(-1).to'));
     await tab.until(`fermate.state.goal === -1 && prova.text('.board')`);
     assert.equal(await tab.state('stop'), second, 'un clic sulla destinazione toglie solo quella');
     await clicks(source);
@@ -836,6 +843,19 @@ describe('il sito', { concurrency: 8 }, () => {
     assert.equal(await tab.state('pinned'), true, 'il primo Esc toglie la destinazione');
     await tab.key('Escape');
     assert.equal(await tab.state('pinned'), false, 'il secondo la partenza');
+    // Either end is taken away by its cross, or by a click on it, and the other stays.
+    for (const away of [() => clicks(source), () => tab.press('.cross', 0)]) {
+      await clicks(source);
+      await tab.until(`fermate.state.stop === ${source} && fermate.state.pinned`);
+      await clicks(second);
+      await tab.until(`fermate.trip.to === ${second} && document.querySelector('.legs')`);
+      await away();
+      await tab.until('!fermate.state.pinned');
+      assert.equal(await tab.title(), `Per andare a ${nameOf(second)}, da dove parti?`);
+      assert.equal(await tab.state('goal'), second, 'la destinazione resta');
+      await tab.press('.cross', 0);
+      await tab.until('fermate.state.goal === -1');
+    }
     await tab.done();
     const again = await opened(link);
     await again.until(`document.querySelector('.legs')`);
@@ -903,7 +923,7 @@ describe('il sito', { concurrency: 8 }, () => {
 
   it('alla fermata con il telefono: si apre dove sei, e un tocco dopo sa dove vai', async () => {
     const stop = stopOf(303), phone = { width: 390, height: 664, scale: 2, phone: true };
-    const tab = await opened('', { ...phone, place: [...place(stop, 6), 60] });
+    const tab = await opened('', { ...phone, before: fake(NOW) + TIMETABLE, place: [...place(stop, 6), 60] });
     await tab.until(`fermate.state.pinned && fermate.state.stop === ${closestTo(stop, 6)} && prova.text('.board')`);
     assert.match(await tab.title(), new RegExp(`^Da ${nameOf(closestTo(stop, 6))}, oggi alle \\d+:\\d\\d\\. Dove vai\\?$`));
     await pause(700);
@@ -925,6 +945,137 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.stand([...place(stop, 700), 5]);
     await tab.touch('#here');
     await tab.until(`fermate.state.stop === ${closestTo(stop, 700)}`);
+    await tab.done();
+  });
+
+  // The 26th of December is a holiday: half of the stops have no buses.
+  it('la fermata più vicina oggi non ha autobus: "Dove sono" passa alla prima che ne ha, e lo dice', async () => {
+    const date = Math.round((Date.parse('2026-12-26') - Date.parse(network.first)) / 86_400_000), time = 10 * 3600 + 2820;
+    const waits = (list, when = time) => router.waits(date, list, when);
+    const tell = async (metres, stop, hour, expected, words) => {
+      const tab = await opened('', { width: 390, height: 664, scale: 2, phone: true, before: fake(`2026-12-26T${hour}:10+01:00`), place: [...place(stop, metres), 10] });
+      await tab.until(`fermate.state.pinned && prova.text('#steps')`);
+      assert.equal(nameOf(await tab.state('stop')), nameOf(expected), `da ${nameOf(stop)} alle ${hour}`);
+      assert.equal(await tab.state('stop'), expected);
+      assert.match(await tab.text('#hint'), words);
+      await tab.until('prova.settled()');
+      const free = await tab.run(`[document.querySelector('#acts').getBoundingClientRect().bottom, document.querySelector('#fold').getBoundingClientRect().top]`);
+      for (const [x, y] of await tab.run(`[prova.at(${expected}), fermate.camera.toScreen(fermate.here.place.x, fermate.here.place.y)]`)) assert.ok(x > 0 && x < 390 && y > free[0] && y < free[1], `fuori dalla mappa libera: ${x}, ${y} (${free})`);
+      await tab.done();
+    };
+    const without = stopOf(3355), served = around(without, 30).find((stop) => waits([stop])[0].next >= 0);
+    assert.deepEqual([nameOf(without), waits([without])[0]], ['Ferravilla', { next: -1, before: false }]);
+    // Late in the evening, a stop that has finished next to one that has not.
+    const late = 22.5 * 3600, busy = [...Array(count).keys()].filter((i) => network.stops.passages[i] > 60);
+    const over = busy.find((stop) => { const [first, second] = around(stop, 0).slice(0, 2), [a, b] = waits([first, second], late); return first === stop && a.before && a.next < 0 && b.next >= 0 && b.next < late + 7200 && apart(second, stop) > 30; });
+    // And one in the middle of nowhere.
+    const nobody = busy.concat([...Array(count).keys()]).find((stop) => { const near = around(stop, 0).slice(0, 120).filter((i) => apart(i, stop) <= 1000); return near.length > 1 && waits(near).every(({ next, before }) => next < 0 && !before); });
+    await Promise.all([
+      tell(30, without, '10:47', served, /^Ferravilla è più vicina, ma oggi non ha autobus\. Questa è a \d+0 metri da te\.$/),
+      tell(0, over, '22:30', around(over)[1], / è più vicina, ma per oggi ha finito\. Questa è a \d+0 metri da te\.$/),
+      tell(0, nobody, '10:47', nobody, /^Qui intorno oggi non passano autobus\.$/),
+    ]);
+  });
+
+  it('due fermate con lo stesso nome: si va a quella che si tocca', async () => {
+    const phone = { width: 390, height: 664, scale: 2, phone: true };
+    const from = stopOf(3355), poles = [stopOf(3011), stopOf(3014)];
+    assert.deepEqual(poles.map(nameOf), ['Sirenella', 'Sirenella']);
+    const tab = await opened('#vista=arrivo&fermata=3355', { ...phone, before: fake('2026-12-26T10:47:10+01:00') });
+    await tab.until(`prova.text('#steps')`);
+    await tab.run(`fermate.camera.go({ x: ${network.stops.x[from] + 150}, y: ${network.stops.y[from] - 40}, scale: 0.3 }, true)`);
+    for (const pole of [...poles, ...poles]) {
+      await tab.until('prova.settled()');
+      await tab.tap(...(await tab.run(`prova.at(${pole})`)));
+      await tab.until(`fermate.trip.to === ${pole} && document.querySelector('.legs')`);
+      assert.equal(await tab.run('fermate.trip.ways[fermate.trip.open].steps.at(-1).to'), pole, 'il percorso finisce lì');
+    }
+    // On foot you leave when you like: the minutes go by, and it hasn't left.
+    await tab.run('later = 3');
+    await tab.until(`prova.text('.ways button b').startsWith('10:50')`, 4000);
+    assert.doesNotMatch(await tab.text('#steps'), /partito/);
+    assert.equal(await tab.run(`[...document.querySelectorAll('.ways .sum')].filter((sum) => sum.textContent.startsWith('a piedi')).length`), 1);
+    // By name, the first pole you get to is as good.
+    const named = await opened(`#vista=arrivo&fermata=3355&a=3011`, { ...phone, before: fake('2026-12-26T10:47:10+01:00') });
+    await named.until(`document.querySelector('.legs')`);
+    assert.equal(await named.run('fermate.trip.ways[0].steps.at(-1).to'), poles[1]);
+    await tab.done();
+    await named.done();
+  });
+
+  it('il telefono: le viste scorrono, l’elenco si riduce e si riapre, la partenza si cambia dalla mappa', async () => {
+    const tab = await opened(hash({ fermata: 303 }), { width: 390, height: 664, scale: 2, phone: true });
+    await tab.until(`prova.text('.board')`);
+    // Safari slides only what feels the finger itself.
+    assert.deepEqual(await tab.run(`(({ overflowX, pointerEvents }) => [overflowX, pointerEvents])(getComputedStyle(document.querySelector('nav')))`), ['auto', 'auto']);
+    for (let i = 0; i < 2; i++) {
+      await tab.fingers([340, 300, 240, 170, 90].map((x) => [[x, 24]]));
+      await pause(250);
+    }
+    await tab.until(`(() => { const b = document.querySelector('[data-mode=giornata]').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; })()`);
+    await pause(400);
+    assert.equal(await tab.state('mode'), 'arrivo', 'scorrere non sceglie');
+
+    const open = () => tab.run(`document.querySelector('#fold').getBoundingClientRect().top`);
+    const rows = () => tab.run(`[...document.querySelectorAll('#steps li')].filter((li) => li.checkVisibility()).length`);
+    const grip = async () => (await tab.run(`prova.middle('#fold')`)).map(Math.round);
+    const drag = async (by) => { const [x, y] = await grip(); await tab.fingers([0, 0.1, 0.3, 0.6, 1].map((part) => [[x, y + by * part]])); await tab.until('prova.settled()'); };
+    const [top, all] = [await open(), await rows()];
+    assert.ok(all > 3);
+    const folded = async (yes, how) => {
+      await tab.until(`document.querySelector('#fold').ariaExpanded === '${!yes}'`);
+      await pause(100);
+      assert.equal(await rows(), yes ? 1 : all, how);
+      assert.ok(yes ? (await open()) > top + 90 : Math.abs((await open()) - top) < 2, `${how}: ${await open()} e ${top}`);
+      assert.equal(await tab.run(`document.querySelector('#fold').ariaLabel`), yes ? 'Apri l’elenco' : 'Riduci l’elenco');
+    };
+    await tab.touch('#fold');
+    await folded(true, 'un tocco lo riduce');
+    assert.match(await tab.text('#steps'), /^Prossimi autobus /);
+    await tab.touch('#fold');
+    await folded(false, 'un altro lo riapre');
+    await drag(160);
+    await folded(true, 'trascinato in giù');
+    await drag(-160);
+    await folded(false, 'trascinato in su');
+    await drag(9);
+    await folded(false, 'un’incertezza non lo muove');
+    // Open, the list still scrolls.
+    const [x, y] = await grip();
+    await tab.fingers([200, 170, 130, 90, 50].map((d) => [[x, y + d]]));
+    await tab.until(`document.querySelector('#steps').scrollTop > 40`);
+    await tab.touch('#fold');
+    await folded(true, 'da metà elenco');
+    await tab.touch('#steps .board li', 0);
+    await folded(false, 'toccare quello che resta lo riapre');
+    for (const yes of [true, false, true]) {
+      await tab.run(`document.querySelector('#fold').focus()`);
+      await tab.key('Enter');
+      await folded(yes, 'da tastiera');
+    }
+
+    // Folded it stays, whatever you choose.
+    await tab.until('prova.settled()');
+    const [goal] = some(await tab.run('prova.pick(9)'), 1);
+    assert.ok(goal, 'nessuna fermata da toccare');
+    await tab.tap(...(await tab.run(`prova.at(${goal})`)));
+    await tab.until(`fermate.trip.to === ${goal} && prova.text('.ways button')`);
+    assert.equal(await tab.run(`document.querySelector('.legs').checkVisibility()`), false);
+    assert.equal(await rows(), 1);
+    // Another place to leave from: touched on the map, and where you are going stays.
+    await pause(400); // The map sets off to show the journey once the words are in place.
+    await tab.until('prova.settled()');
+    await tab.tap(...(await tab.run(`prova.at(${stopOf(303)})`)));
+    await tab.until('!fermate.state.pinned');
+    assert.equal(await tab.title(), `Per andare a ${nameOf(goal)}, da dove parti?`);
+    await tab.until('prova.settled()');
+    const [other] = some((await tab.run('prova.pick(9)')).filter((i) => apart(i, goal) > 500), 1);
+    assert.ok(other, 'nessun’altra fermata da toccare');
+    await tab.tap(...(await tab.run(`prova.at(${other})`)));
+    await tab.until(`fermate.trip.from === ${other} && fermate.trip.to === ${goal} && prova.text('.ways button')`);
+    await tab.touch('.cross', 0);
+    await tab.until('!fermate.state.pinned');
+    assert.equal(await tab.state('goal'), goal);
     await tab.done();
   });
 

@@ -169,6 +169,30 @@ h1 {
 .choice:hover {
   text-decoration-style: solid;
 }
+/* Takes away the stop before it. A letter, so that it never goes on a line of its own. */
+.cross {
+  position: relative;
+  margin-left: 0.22em;
+  padding: 0 0.34em 0.06em;
+  border-radius: 1em;
+  background: var(--wash);
+  font-size: 0.78em;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.cross::before {
+  content: '×';
+}
+/* A finger is bigger than that. */
+.cross::after {
+  content: '';
+  position: absolute;
+  inset: -0.6em -0.7em -0.6em -0.25em;
+}
+.cross:hover {
+  background: color-mix(in oklab, var(--ink) 26%, var(--ground));
+}
 #hint {
   margin: 0;
   max-width: 23rem;
@@ -261,6 +285,10 @@ h1 {
 }
 
 /* ---- The first view: what you can do, what passes, how to get there ---- */
+
+#fold {
+  display: none;
+}
 
 #acts {
   display: flex;
@@ -879,13 +907,17 @@ label + .kinds {
     right: 0;
     left: 0;
     top: 0.6rem;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
+  /* What slides has to feel the finger itself: Safari doesn't move a box without pointer events, whatever is in it. */
   nav {
-    width: max-content;
     margin: 0;
     padding: 0 var(--edge);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  nav button {
+    flex: none;
   }
   main {
     top: 3.5rem;
@@ -970,12 +1002,57 @@ label + .kinds {
     height: 100%;
     gap: 0.5rem;
   }
+  /* The handle of the list: touched it folds, dragged it follows the finger. */
+  [data-view='arrivo'] #say:has(#steps:not([hidden])) #fold {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 1.5rem;
+    margin: auto 0 -0.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--quiet);
+    touch-action: none;
+  }
+  #fold::before {
+    content: '';
+    position: absolute;
+    inset: -0.6rem 0 -0.5rem;
+  }
+  #fold path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 3.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  [data-folded] #fold path {
+    transform: scaleY(-1);
+    transform-origin: center;
+  }
+  /* Folded: the next bus, or the journey in one line. */
+  [data-view='arrivo'][data-folded] #say #steps {
+    height: auto;
+    max-height: 9rem;
+    overflow: hidden;
+    padding-right: 0;
+    touch-action: none;
+    cursor: pointer;
+  }
+  [data-folded] #steps :is(h3, .gone, .source, .legs, .board ~ *, .board li:not(:first-child), .ways li:not(:has([aria-expanded='true']))) {
+    display: none;
+  }
+  [data-folded] #steps button {
+    pointer-events: none;
+  }
   [data-view='arrivo'] #say #steps {
     flex: none;
-    height: var(--sheet);
+    height: calc(var(--sheet) - 1.5rem);
     max-height: none;
-    margin-top: auto;
-    padding-top: 0.5rem;
+    padding-top: 0.35rem;
     font-size: 1rem;
     overscroll-behavior: contain;
   }

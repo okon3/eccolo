@@ -19,6 +19,7 @@ const answers = {
   /** What the first view asks: how to get there, or what stops here. */
   ways: ({ day, from, to, time, many, days, late }) => router.ways(day, from, to, time, { many, days, late }),
   calls: ({ day, stop, time, late }) => router.calls(day, stop, time, late),
+  waits: ({ day, stops, time }) => ({ waits: router.waits(day, stops, time) }),
   about: ({ stops }) => ({ stops: stops.map((stop) => router.about(stop)) }),
   board: ({ day, stop, time }) => router.board(day, stop, time),
   traffic: ({ day }) => ({ buses: router.traffic(day) }),

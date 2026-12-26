@@ -108,6 +108,7 @@ const state = {
   pinned: false,
   placed: false, // The stop is the one closest to you, not one you chose.
   goal: -1, // Where you are going, in the first view.
+  exact: false, // That very pole, touched on the map. Otherwise any with its name will do.
   target: -1, // The stop under the mouse, or tapped.
   hovered: -1,
 };
@@ -129,7 +130,7 @@ function readAddress() {
     state.pinned = true;
   }
   const goal = byCode.get(said.get('a')) ?? -1;
-  if (!state.pinned || goal !== state.stop) state.goal = goal;
+  if (!state.pinned || goal !== state.stop) Object.assign(state, { goal, exact: said.get('palo') === 'esatto' });
   state.others = (said.get('con') ?? '').split(',').filter((code) => byCode.has(code)).map((code) => byCode.get(code)).slice(0, 4);
   const day = Math.round((Date.parse(said.get('giorno')) - firstDay) / 86_400_000);
   const dated = day >= 0 && day <= lastDay;
@@ -151,7 +152,7 @@ function writeAddress() {
     const parts = [['vista', state.mode]];
     // The stop closest to you is not written: whoever opens the page again, or gets the link, will be elsewhere.
     if (state.mode !== 'arrivo' || (state.pinned && !state.placed)) parts.push(['fermata', stops.code[state.stop]]);
-    if (state.mode === 'arrivo' && state.goal >= 0) parts.push(['a', stops.code[state.goal]]);
+    if (state.mode === 'arrivo' && state.goal >= 0) parts.push(['a', stops.code[state.goal]], ...(state.exact ? [['palo', 'esatto']] : []));
     if (!state.live) parts.push(['giorno', toISO(dateOf(state.day))], ['ora', clock(state.time)]); // Otherwise: whenever you open it.
     if (state.mode === 'arrivo' || state.mode === 'tempo') parts.push(['entro', state.limit]);
     if (state.mode === 'incontro' && state.others.length) parts.push(['con', state.others.map((stop) => stops.code[stop]).join(',')]);
@@ -262,6 +263,8 @@ const trip = {
   boards: new Map(), // The day of the stops where these journeys get on a bus.
   delays: new Map(), // When the satellites last said that a bus would pass: once it has gone they forget it, who is on board doesn't.
   hover: null, // How to get to the stop under the mouse.
+  framed: null, // Where the camera went to show it.
+  reveal: false, // The stop you leave from may have ended up under the words.
   frame: false, // The map has to show the whole journey, as soon as the page knows how much room there is.
 };
 const near = (a, b) => Math.hypot(stops.x[a] - stops.x[b], stops.y[a] - stops.y[b]);
@@ -282,19 +285,21 @@ function plan(fresh = true) {
     }, !fresh);
     return;
   }
-  const there = [goal, ...twins(goal)];
+  const there = state.exact ? [goal] : [goal, ...twins(goal)];
   if (playing && performance.now() - planned < 250) return; // While the day plays, the map comes first.
   planned = performance.now();
   tripQuestion.ask('ways', { day, from: stop, to: there.includes(stop) ? [goal] : there, time, many: 5, late: following() ? LATE_WAY : 0 }, (result) => settle(result, stop, goal), !fresh);
 }
+const onFoot = (way) => way.steps.every(({ line }) => line === undefined);
 /** New journeys. The one on show stays there, also after it has left: you may be on it, and need to know where to get off. */
 function settle({ ways }, from, to) {
   const before = trip.from === from && trip.to === to ? trip.ways[trip.open] : null;
   const list = ways.map((way) => ({ ...way, steps: way.steps.map((step) => (step.line === undefined ? step : { ...step, calls: step.links.length, towards: placeName(step.towards) })) }));
   let open = -1;
   if (before && (trip.picked || state.live)) {
-    open = list.findIndex((way) => way.day === before.day && way.leaves === before.leaves && way.arrives === before.arrives);
-    if (open < 0 && state.live && before.day === state.day && before.leaves <= state.time && before.arrives > state.time) open = list.unshift(before) && 0;
+    const walk = onFoot(before); // Whoever walks sets off when they want: it is never gone.
+    open = list.findIndex((way) => (walk ? onFoot(way) : way.day === before.day && way.leaves === before.leaves && way.arrives === before.arrives));
+    if (open < 0 && !walk && state.live && before.day === state.day && before.leaves <= state.time && before.arrives > state.time) open = list.unshift(before) && 0;
   }
   // The buses that should have gone are here in case one is late: until somebody sees it, the first is another.
   if (open < 0) open = list.findIndex(({ day, leaves }) => day > state.day || leaves >= state.time);
@@ -318,10 +323,11 @@ function pick(i, picked = true) {
   else write();
   measureWords();
 }
-function setGoal(stop) {
+/** `exact`: that very pole. Otherwise the one across the road is as good, if you get there first. */
+function setGoal(stop, exact = false) {
   if (stop === state.stop && state.pinned) return;
-  Object.assign(state, { goal: stop, target: -1 });
-  Object.assign(trip, { ways: [], from: -1, to: -1, picked: false, hover: null });
+  Object.assign(state, { goal: stop, exact, target: -1 });
+  Object.assign(trip, { ways: [], from: -1, to: -1, picked: false, hover: null, reveal: stop < 0 });
   notice = '';
   routeQuestion.cancel();
   show(null);
@@ -330,9 +336,11 @@ function setGoal(stop) {
 }
 function swapEnds() {
   const { stop, goal } = state;
-  state.goal = stop;
+  Object.assign(state, { goal: stop, exact: false }); // On the way back the bus stops across the road.
   choose(goal);
 }
+/** The pole where the journey on show ends. */
+const arrival = () => (state.goal >= 0 && shown?.to === state.goal ? shown.journeys[0].steps.at(-1).to : state.goal);
 
 /** The journey to the stop you point at. */
 let shown = null;
@@ -397,6 +405,8 @@ const text = makeText({
     hour: (button) => openPanel($('#hour'), button),
     long: (button) => openPanel($('#long'), button),
     remove: (stop) => toggle(stop),
+    noStart: () => freeStart(),
+    noGoal: () => setGoal(-1),
   },
 });
 const touch = matchMedia('(hover: none)');
@@ -404,7 +414,7 @@ const HINTS = {
   arrivo: (s) =>
     touch.matches
       ? !s.pinned ? 'Tocca la tua fermata sulla mappa.' : s.goal < 0 ? 'Tocca sulla mappa dove vuoi andare.' : ''
-      : !s.pinned ? 'Passa su una fermata per vedere dove arrivi da lì, cliccala per partire.' : s.goal < 0 ? 'Clicca sulla mappa dove vuoi andare. Per cambiare partenza cliccala di nuovo, o premi Esc.' : '',
+      : !s.pinned ? 'Passa su una fermata per vedere dove arrivi da lì, cliccala per partire.' : s.goal < 0 ? 'Clicca sulla mappa dove vuoi andare. Per cambiare partenza toglila con la ×.' : '',
   tempo: () => (touch.matches ? 'Tocca una fermata per vedere come ci arrivi.' : 'Clicca una fermata per metterla al centro. Fai scorrere la giornata e guarda la città respirare.'),
   incontro: (s) => (s.others.length ? (touch.matches ? 'Tocca per aggiungere qualcuno, fino a cinque.' : 'Clicca per aggiungere qualcuno, fino a cinque. Passa su una fermata per vedere quanto ci mette ciascuno.') : `${touch.matches ? 'Tocca' : 'Clicca'} sulla mappa la fermata da cui parte.`),
   casa: () => `${touch.matches ? 'Tocca' : 'Passa su'} una fermata per vedere l’ultimo autobus che ti porta a casa in tempo. L’ora si cambia nella frase o sulla striscia in basso.`,
@@ -510,7 +520,7 @@ function writeWays() {
     way.key = `${way.day} ${way.leaves}`;
     const ride = way.steps.find(({ line }) => line !== undefined);
     const by = way.leaves + (ride?.bus ? ride.bus.time - ride.leaves : 0); // When you have to set off to be on it.
-    way.gone = now !== null && way.day === state.day && Math.floor(by / 60) < Math.floor(now / 60);
+    way.gone = Boolean(ride) && now !== null && way.day === state.day && Math.floor(by / 60) < Math.floor(now / 60);
     const shift = ({ bus, leaves }) => (bus ? bus.time - leaves : 0);
     const [start] = way.steps;
     let late = start.line === undefined && way.steps[1] ? Math.min(0, shift(way.steps[1])) : 0;
@@ -571,7 +581,7 @@ function offers() {
   if (state.mode !== 'arrivo') return [];
   const where = { id: 'here', text: finding ? 'Cerco dove sei' : 'Dove sono', run: locate, busy: finding, first: !state.pinned };
   if (!state.pinned) return [where, { text: 'Cerca per nome', run: (button) => openFind(button, false) }];
-  if (state.goal >= 0) return [{ text: 'Inverti', run: swapEnds }, { text: 'Togli destinazione', run: () => setGoal(-1) }, where];
+  if (state.goal >= 0) return [{ text: 'Inverti', run: swapEnds }, where];
   const others = twins(state.stop);
   return [where, others.length === 1 ? { text: 'Dall’altro lato', run: () => choose(others[0]) } : { text: 'Fermate vicine', run: (button) => openFind(button, false) }];
 }
@@ -651,7 +661,7 @@ function measureWords(regroup = false) {
       // Two bands, above and below the map.
       const middle = (box) => (box[1] + box[3]) / 2 < view.height * 0.6;
       const bottom = Math.max(...words.filter(middle).map((box) => box[3]), $('#acts').getBoundingClientRect().bottom);
-      const sheet = view.sheet && !$('#steps').hidden ? $('#steps') : $('footer');
+      const sheet = view.sheet && !$('#steps').hidden ? $('#fold') : $('footer');
       words = [[0, 0, view.width, bottom - 6], [0, sheet.getBoundingClientRect().top + 6, view.width, view.height + 60]];
     } else {
       words = words.slice(0, 5);
@@ -661,6 +671,7 @@ function measureWords(regroup = false) {
     // On a small page the words may have covered the two ends of the journey.
     if (state.mode === 'arrivo') {
       if (trip.frame && state.goal >= 0 && shown?.laid) frameTrip();
+      else if (trip.reveal && state.goal < 0 && view.sheet && !$('#steps').hidden) reveal();
     } else if (regroup && state.mode === 'incontro') gather();
     else if (touch.matches && shown && state.target >= 0 && state.mode !== 'tempo') gather([...(state.mode === 'incontro' ? sources() : [state.stop]), shown.to]);
   });
@@ -686,7 +697,7 @@ function openFind(button, goal) {
 const closest = ({ x, y }, many) => [...Array(COUNT).keys()].map((stop) => ({ stop, metres: Math.hypot(stops.x[stop] - x, stops.y[stop] - y) })).sort((a, b) => a.metres - b.metres).slice(0, many);
 makeSearch($('#find'), {
   stops,
-  choose: (stop) => (forGoal && state.mode === 'arrivo' ? setGoal(stop) : choose(stop, true)),
+  choose: (stop, exact) => (forGoal && state.mode === 'arrivo' ? setGoal(stop, exact) : choose(stop, true)),
   nearby() {
     if (forGoal || state.mode !== 'arrivo') return null;
     const from = here.place ?? (state.pinned ? { x: stops.x[state.stop], y: stops.y[state.stop] } : null);
@@ -996,8 +1007,9 @@ function frameTime(instant) {
 
 /** This stop becomes the one the sentence is about. `travel`: it may be off the page, go there. */
 function choose(stop, travel, placed = false) {
-  if (!placed) here.settle();
+  if (!placed) byHand();
   if (state.goal === stop) state.goal = -1;
+  trip.reveal = !travel && !placed;
   notice = '';
   state.stop = stop;
   state.placed = placed;
@@ -1022,17 +1034,34 @@ function room() {
   const below = view.narrow ? words[1]?.[1] ?? view.height - 150 : Math.min(corner[1] || view.height, view.height - 120);
   return { left, right: view.width - 20, top: Math.max(26, ...above) + 14, bottom: below - 12 };
 }
+/** The same, without the edges where the map fades out. */
+function clearRoom() {
+  const box = room();
+  if (view.narrow) Object.assign(box, { top: box.top + 26, bottom: box.bottom - 30 });
+  return box;
+}
+/** Where a place will be on the page, once the camera is still. */
+const landing = (x, y) => [camera.centre.x + (x - camera.goal.x) * camera.goal.scale, camera.centre.y - (y - camera.goal.y) * camera.goal.scale];
+/** The stop you leave from comes back on the free part of the map, by the shortest way. */
+function reveal() {
+  trip.reveal = false;
+  const box = clearRoom(), [x, y] = landing(stops.x[state.stop], stops.y[state.stop]);
+  const [dx, dy] = [x - clamp(x, box.left + 14, box.right - 14), y - clamp(y, box.top, Math.max(box.top, box.bottom))];
+  if (dx || dy) camera.go({ x: camera.goal.x + dx / camera.goal.scale, y: camera.goal.y - dy / camera.goal.scale });
+  awake = true;
+}
 /** The whole journey on the page, unless it is there already and big enough to read. */
 function frameTrip() {
+  fitTrip();
+  trip.framed = { ...camera.goal };
+}
+function fitTrip() {
   trip.frame = false;
-  const box = room();
-  // Near the words the map fades out.
-  if (view.narrow) Object.assign(box, { top: box.top + 26, bottom: box.bottom - 30 });
+  const box = clearRoom();
   const { west, east, south, north } = shown.laid.box;
   const [wide, tall] = [Math.max(700, east - west), Math.max(700, north - south)];
   const fit = Math.min(((box.right - box.left) * 0.8) / wide, ((box.bottom - box.top) * 0.78) / tall);
-  const at = (x, y) => [camera.centre.x + (x - camera.goal.x) * camera.goal.scale, camera.centre.y - (y - camera.goal.y) * camera.goal.scale];
-  const [[left, bottom], [right, top]] = [at(west, south), at(east, north)];
+  const [[left, bottom], [right, top]] = [landing(west, south), landing(east, north)];
   if (left > box.left && right < box.right && top > box.top && bottom < box.bottom && camera.goal.scale > fit * 0.72) return;
   const [dx, dy] = [(box.left + box.right) / 2 - camera.centre.x, (box.top + box.bottom) / 2 - camera.centre.y];
   camera.go({ x: (west + east) / 2 - dx / fit, y: (south + north) / 2 + dy / fit, scale: fit });
@@ -1042,8 +1071,7 @@ function frameTrip() {
 function gather(all = [...sources(), ...(light.result.best >= 0 && state.others.length ? [light.result.best] : [])]) {
   const box = room();
   const inside = ([x, y]) => x > box.left && x < box.right && y > box.top && y < box.bottom;
-  const where = (stop) => [camera.centre.x + (stops.x[stop] - camera.goal.x) * camera.goal.scale, camera.centre.y - (stops.y[stop] - camera.goal.y) * camera.goal.scale];
-  if (all.every((stop) => inside(where(stop)))) return;
+  if (all.every((stop) => inside(landing(stops.x[stop], stops.y[stop])))) return;
   const xs = all.map((stop) => stops.x[stop]), ys = all.map((stop) => stops.y[stop]);
   const [west, east, south, north] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const scale = Math.min(((box.right - box.left) * 0.84) / Math.max(3000, east - west), ((box.bottom - box.top) * 0.8) / Math.max(3000, north - south), camera.goal.scale);
@@ -1065,21 +1093,53 @@ function toggle(stop) {
 // ---- Where you are ----
 
 let finding = false;
+const aroundQuestion = oracle.follow();
+/** A stop was chosen by hand: whatever the position says now, it stays. */
+function byHand() {
+  finding = false;
+  aroundQuestion.cancel();
+  here.settle();
+}
+const SOON = 7200, FURTHER = 1000; // A stop is worth it if a bus comes within two hours, and if it is not more than a kilometre further than the closest.
+/** The closest stop with a bus to catch, and what to say if it isn't the closest of all. */
+function worthIt(around, waits) {
+  const [first] = around, { name } = stops;
+  const at = [waits.findIndex(({ next }) => next >= 0 && next < state.time + SOON), waits.findIndex(({ next }) => next >= 0)].find((i) => i >= 0) ?? -1;
+  const today = nearName(dateAt(state.day, state.time)) === 'oggi' ? 'oggi' : 'in quella data';
+  if (at < 0) return { ...first, why: around.length > 1 ? `Qui intorno ${today} non passano ${waits.some(({ before }) => before) ? 'più ' : ''}autobus.` : '' };
+  const it = around[at];
+  // It would be where you are going: then you walk, and the journey says so.
+  if (!at || it.stop === state.goal || twins(state.goal).includes(it.stop)) return { ...first, why: '' };
+  const { next, before } = waits[0];
+  const lacks = next >= 0 ? `il prossimo autobus è alle ${clock(next)}` : before ? `per ${today} ha finito` : `${today} non ha autobus`;
+  const same = name(it.stop) === name(first.stop);
+  return { ...it, why: `${same ? `L’altra fermata ${name(first.stop)}` : name(first.stop)} è più vicina, ma ${lacks}. Questa è a ${Math.max(10, Math.round(it.metres / 10) * 10)} metri da te.` };
+}
 const here = makeHere({
-  /** The stop closest to you becomes the one you leave from. */
+  /** The stop closest to you becomes the one you leave from, if there is a bus to catch. */
   arrived(place, settling) {
     awake = true;
     if (!settling || state.mode !== 'arrivo' || !(finding || state.placed)) return;
-    finding = false;
-    const [{ stop, metres }] = closest(place, 1);
-    if (metres > 5000) notice = `La fermata più vicina è ${stops.name(stop)}, a ${number(Math.round(metres / 1000))} km da te. Scegli la partenza sulla mappa.`;
-    else if (stop !== state.stop || !state.pinned || !state.placed) {
-      choose(stop, false, true);
-      if (state.goal < 0) camera.go({ x: place.x, y: place.y, scale: 0.17 });
-      if (metres > 400) notice = `La fermata più vicina è a ${Math.round(metres / 100) * 100} metri da te.`;
-      else if (place.accuracy > 120) notice = 'La posizione è approssimativa: controlla che la fermata sia giusta.';
+    const all = closest(place, 120), around = all.filter(({ metres }) => metres <= all[0].metres + FURTHER);
+    if (all[0].metres > 5000) {
+      finding = false;
+      notice = `La fermata più vicina è ${stops.name(all[0].stop)}, a ${number(Math.round(all[0].metres / 1000))} km da te. Scegli la partenza sulla mappa.`;
+      return write();
     }
-    write();
+    aroundQuestion.ask('waits', { day: state.day, stops: around.map(({ stop }) => stop), time: state.time }, ({ waits }) => {
+      if (state.mode !== 'arrivo' || !(finding || state.placed)) return;
+      finding = false;
+      const { stop, metres, why } = worthIt(around, waits);
+      if (stop !== state.stop || !state.pinned || !state.placed) {
+        choose(stop, false, true);
+        // You and the stop, both on the page.
+        if (state.goal < 0) camera.go({ x: place.x, y: place.y, scale: Math.min(0.17, (Math.min(view.free.width, view.free.height) * 0.36) / metres) });
+        if (why) notice = why;
+        else if (metres > 400) notice = `La fermata più vicina è a ${Math.round(metres / 100) * 100} metri da te.`;
+        else if (place.accuracy > 120) notice = 'La posizione è approssimativa: controlla che la fermata sia giusta.';
+      }
+      write();
+    });
   },
   failed(why) {
     finding = false;
@@ -1106,6 +1166,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- Pointer ----
 
+let folded = false; // The list of the first view, on a phone, leaves its place to the map.
 const view = { width: 0, height: 0, narrow: false, sheet: 0, free: { width: 0, height: 0 } };
 const pointer = { x: -999, y: -999, on: false };
 let awake = true;
@@ -1121,11 +1182,12 @@ const camera = makeCamera(canvas, {
     } else if (state.mode === 'incontro') {
       if (stop >= 0) toggle(stop);
     } else if (state.mode === 'arrivo') {
-      // The first is where you leave from, the second where you go. A third changes the second, never the first.
+      // The first is where you leave from, the second where you go. A third changes the second. Touching either again takes it away.
       if (stop < 0) return;
       if (!state.pinned) choose(stop);
-      else if (stop !== state.stop) setGoal(stop === state.goal ? -1 : stop);
-      else if (state.goal < 0) release();
+      else if (stop === state.stop) freeStart();
+      else if (stop === arrival()) setGoal(-1);
+      else setGoal(stop, true);
     } else if (stop < 0) {
       if (!mouse) release();
     } else if (!mouse && stop !== state.stop) {
@@ -1139,15 +1201,20 @@ const camera = makeCamera(canvas, {
     awake = true;
   },
 });
+/** You leave from somewhere else: where you are going stays. */
+function freeStart() {
+  byHand();
+  Object.assign(state, { pinned: false, placed: false, target: -1 });
+  Object.assign(trip, { ways: [], from: -1, to: -1, picked: false, hover: null });
+  layOutPage();
+  notice = '';
+  plan();
+  routeQuestion.cancel();
+  show(null);
+}
 function release() {
-  if (state.mode === 'arrivo') {
-    if (state.goal >= 0) return setGoal(-1);
-    here.settle();
-    Object.assign(state, { pinned: false, placed: false, target: -1 });
-    layOutPage();
-    notice = '';
-    plan();
-  } else state.target = -1;
+  if (state.mode === 'arrivo') return state.goal >= 0 ? setGoal(-1) : freeStart();
+  state.target = -1;
   route();
   write();
 }
@@ -1356,7 +1423,7 @@ function draw(colours) {
     if (light.result?.best >= 0 && state.others.length) pin(light.result.best, 9, 4, colours.ramp[2]);
   } else if (mode !== 'giornata' && (mode !== 'arrivo' || state.pinned || exploring())) pin(stop, 7, 3, lit);
   const going = mode === 'arrivo' && state.pinned && state.goal >= 0;
-  if (going) pin(shown?.journeys[0].steps.at(-1).to ?? state.goal, 8, 4, colours.ramp[2]);
+  if (mode === 'arrivo' && state.goal >= 0) pin(arrival(), 8, 4, colours.ramp[2]);
   if (target >= 0) pin(target, 6, 3, mode === 'giornata' ? lit : colours.ground);
 
   const time_ = mode === 'tempo';
@@ -1397,7 +1464,7 @@ function draw(colours) {
     words,
     taken: signBox ? [signBox, corner] : [corner],
     here: here.place,
-    route: mode !== 'arrivo' || !state.pinned ? null : { plates: shown?.laid?.plates ?? [], trace: shown?.laid?.trace ?? [], stops: going && shown?.laid ? shown.laid.stops : [{ x: stops.x[stop], y: stops.y[stop], name: stops.name(stop), text: stops.name(stop) }] },
+    route: mode !== 'arrivo' || !(state.pinned || state.goal >= 0) ? null : { plates: shown?.laid?.plates ?? [], trace: shown?.laid?.trace ?? [], stops: going && shown?.laid ? shown.laid.stops : [state.pinned ? stop : -1, state.goal].filter((one) => one >= 0).map((one) => ({ x: stops.x[one], y: stops.y[one], name: stops.name(one), text: stops.name(one) })) },
     visible: (i) => !time_ || light.minutes[i] <= Math.min(light.clock, 1e4),
     rings: time_ ? { source: stop, minutes: STEPS, limit } : null,
   });
@@ -1461,7 +1528,9 @@ function resize() {
 /** Which part of the page is for the map. Not the same in every view: on a phone the first one has a list at the bottom. */
 function layOutPage(first) {
   const { width, height } = view, before = { ...camera.centre };
-  view.sheet = view.narrow && state.mode === 'arrivo' && state.pinned ? Math.round(clamp(height * 0.4, 190, 380)) : 0;
+  const sheet = view.narrow && state.mode === 'arrivo' && state.pinned;
+  view.sheet = !sheet ? 0 : folded ? FOLDED : openSheet();
+  document.body.toggleAttribute('data-folded', sheet && folded);
   document.documentElement.style.setProperty('--sheet', `${view.sheet}px`);
   strip.resize();
   const above = $('footer').getBoundingClientRect().top - view.sheet;
@@ -1485,9 +1554,62 @@ function layOutPage(first) {
   awake = true;
 }
 
+// ---- The list at the bottom, on a phone ----
+
+/** Folded, only the next bus is left: this is about how tall it is. */
+const FOLDED = 116;
+const openSheet = () => Math.round(clamp(view.height * 0.4, 190, 380));
+function fold(on) {
+  folded = on;
+  $('#fold').ariaExpanded = !on;
+  $('#fold').ariaLabel = on ? 'Apri l’elenco' : 'Riduci l’elenco';
+  $('#steps').scrollTop = 0;
+  // With another part of the map to fill, the journey is measured again. Not if you had moved the map yourself.
+  const { x, y, scale } = camera.goal;
+  if (trip.framed?.x === x && trip.framed.y === y && trip.framed.scale === scale) trip.frame = true;
+  layOutPage();
+}
+{
+  const handle = $('#fold'), list = $('#steps');
+  let from = null, moved = false;
+  const begin = (event) => {
+    moved = false;
+    if (event.button || !view.sheet || (event.currentTarget === list && !folded)) return;
+    from = { y: event.clientY, tall: list.getBoundingClientRect().bottom - handle.getBoundingClientRect().top };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const follow = (event) => {
+    if (!from || (!moved && Math.abs(event.clientY - from.y) < 6)) return;
+    moved = true;
+    document.body.removeAttribute('data-folded'); // The whole list comes up with the finger.
+    document.documentElement.style.setProperty('--sheet', `${clamp(from.tall + from.y - event.clientY, FOLDED, openSheet())}px`);
+    measureWords();
+  };
+  const end = (event) => {
+    if (!from) return;
+    const by = event.clientY - from.y;
+    from = null;
+    if (moved) fold(event.type === 'pointercancel' || Math.abs(by) < 24 ? folded : by > 0);
+    else if (event.currentTarget === handle && event.type === 'pointerup') fold(!folded);
+  };
+  for (const element of [handle, list]) {
+    element.addEventListener('pointerdown', begin);
+    element.addEventListener('pointermove', follow);
+    element.addEventListener('pointerup', end);
+    element.addEventListener('pointercancel', end);
+    element.addEventListener('touchmove', (event) => (element === handle || folded || moved) && event.preventDefault(), { passive: false });
+  }
+  // While the list is still sliding the browser swallows the click of the next touch: the handle listens to the finger.
+  // The click that comes after would fall on whatever has taken the place of the handle.
+  handle.addEventListener('touchend', (event) => event.preventDefault(), { passive: false });
+  handle.addEventListener('click', (event) => event.detail || fold(!folded)); // From the keyboard.
+  list.addEventListener('click', () => folded && !moved && fold(false));
+}
+
 // ---- Off we go ----
 
 document.body.dataset.view = state.mode;
+$('#fold').ariaLabel = 'Riduci l’elenco';
 camera.still = still.matches;
 still.addEventListener('change', () => (camera.still = still.matches));
 resize();

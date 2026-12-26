@@ -215,4 +215,6 @@ test('the day of a stop: what comes, what has finished, what is for other days',
   assert.deepEqual(router.calls(0, A, seconds('8:10'), 900).next[0].times, [seconds('8:00'), seconds('9:00')], 'and what may be late');
   assert.deepEqual(router.calls(2, A, seconds('13:00')).over.map(({ line, back }) => [line, back]), [[3, null], [1, null], [2, null]]);
   assert.deepEqual(router.about(A), { lines: [1, 2, 3], ends: [B, C] });
+  // Where it is worth going, when there is somebody to send to the closest stop.
+  assert.deepEqual(router.waits(0, [A, E, B, D], seconds('9:03')), [{ next: -1, before: true }, { next: -1, before: false }, { next: seconds('9:05'), before: true }, { next: seconds('10:00'), before: false }]);
 });
