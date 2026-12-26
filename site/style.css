@@ -122,6 +122,9 @@ nav button[aria-pressed='true'] {
   color: var(--ground);
   background: var(--ink);
 }
+.more {
+  display: none;
+}
 
 main {
   top: calc(var(--edge) + 4.1rem);
@@ -914,10 +917,51 @@ label + .kinds {
     padding: 0 var(--edge);
     overflow-x: auto;
     overscroll-behavior-x: contain;
+    scroll-padding-inline: 3.4rem;
     scrollbar-width: none;
   }
   nav button {
     flex: none;
+  }
+  /* Inside what slides, and over it: a finger that starts from here moves the views too. */
+  nav .more {
+    position: sticky;
+    z-index: 1;
+    display: grid;
+    align-items: center;
+    width: 3.4rem;
+    padding: 0 0.6rem;
+    border-radius: 0;
+    visibility: hidden;
+  }
+  nav .more[data-way='-1'] {
+    left: calc(-1 * var(--edge));
+    justify-items: start;
+    margin: 0 -3.55rem 0 0;
+  }
+  nav .more[data-way='1'] {
+    right: calc(-1 * var(--edge));
+    justify-items: end;
+    margin: 0 0 0 -3.55rem;
+  }
+  nav .more[data-way='-1'],
+  nav .more[data-way='-1']:hover {
+    background: linear-gradient(to left, transparent, var(--ground) 45%);
+  }
+  nav .more[data-way='1'],
+  nav .more[data-way='1']:hover {
+    background: linear-gradient(to right, transparent, var(--ground) 45%);
+  }
+  [data-before] .more[data-way='-1'],
+  [data-after] .more[data-way='1'] {
+    visibility: visible;
+  }
+  .more path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   main {
     top: 3.5rem;

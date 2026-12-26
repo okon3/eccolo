@@ -1008,11 +1008,27 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.until(`prova.text('.board')`);
     // Safari slides only what feels the finger itself.
     assert.deepEqual(await tab.run(`(({ overflowX, pointerEvents }) => [overflowX, pointerEvents])(getComputedStyle(document.querySelector('nav')))`), ['auto', 'auto']);
+    // An arrow says on which side there are others.
+    const arrows = () => tab.run(`[...document.querySelectorAll('.more')].map((e) => e.checkVisibility({ visibilityProperty: true }))`);
+    const last = `(() => { const b = document.querySelector('[data-mode=giornata]').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; })()`;
+    assert.deepEqual(await arrows(), [false, true]);
     for (let i = 0; i < 2; i++) {
       await tab.fingers([340, 300, 240, 170, 90].map((x) => [[x, 24]]));
       await pause(250);
     }
-    await tab.until(`(() => { const b = document.querySelector('[data-mode=giornata]').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; })()`);
+    await tab.until(last);
+    await pause(300);
+    assert.deepEqual(await arrows(), [true, false]);
+    for (let i = 0; i < 2 && (await arrows())[0]; i++) {
+      await tab.touch('.more', 0);
+      await pause(700);
+    }
+    assert.deepEqual([await arrows(), await tab.run(`document.querySelector('nav').scrollLeft`)], [[false, true], 0]);
+    for (let i = 0; i < 2 && (await arrows())[1]; i++) {
+      await tab.touch('.more', 1);
+      await pause(700);
+    }
+    assert.ok(await tab.run(last));
     await pause(400);
     assert.equal(await tab.state('mode'), 'arrivo', 'scorrere non sceglie');
 
@@ -1077,6 +1093,38 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.until('!fermate.state.pinned');
     assert.equal(await tab.state('goal'), goal);
     await tab.done();
+  });
+
+  it('un altro percorso scelto in fondo all’elenco si vede sulla mappa', async () => {
+    const from = stopOf(3355), goal = [...Array(count).keys()].filter((i) => nameOf(i) === 'Mercato San Donato');
+    const now = '2026-12-26T11:14:10+01:00';
+    for (const size of [{ width: 393, height: 660, scale: 1, phone: true }, { width: 1280, height: 720 }]) {
+      const tab = await opened(`#vista=arrivo&fermata=3355&a=${network.stops.code[goal[0]]}&palo=esatto`, { ...size, before: fake(now) + TIMETABLE });
+      await tab.until(`document.querySelectorAll('.ways button').length > 3`);
+      await pause(400);
+      const keys = await tab.run(`[...document.querySelectorAll('.ways button')].map((b) => b.dataset.key)`);
+      for (const key of keys.slice(1)) {
+        const i = await tab.run(`[...document.querySelectorAll('.ways button')].findIndex((b) => b.dataset.key === '${key}')`);
+        await tab.until('prova.settled()');
+        await tab.run(`document.querySelectorAll('.ways button')[${i}].scrollIntoView({ block: 'end' })`);
+        await (size.phone ? tab.touch : tab.press)('.ways button', i);
+        await tab.until(`document.querySelector('.ways [aria-expanded=true]').dataset.key === '${key}'`);
+        await pause(500);
+        await tab.until('prova.settled()');
+        // Every stop where you get on or off is on the free part of the map, and its line is there in its colour.
+        const off = await tab.run(`(() => {
+          const top = document.querySelector('#acts').getBoundingClientRect().bottom, narrow = innerWidth < 832;
+          const bottom = document.querySelector(narrow ? '#fold' : '#strip').getBoundingClientRect().top;
+          return fermate.trip.ways[fermate.trip.open].steps.flatMap(({ from, to }) => [from, to]).map((stop) => [fermate.stops.name(stop), ...prova.at(stop)]).filter(([, x, y]) => x < 0 || x > innerWidth || y > bottom || (narrow ? y < top : y < 0));
+        })()`);
+        assert.deepEqual(off, [], `${size.width}, percorso ${i}`);
+        const ride = (await tab.run(`fermate.trip.ways[fermate.trip.open].steps.find(({ line }) => line !== undefined).line`));
+        const [pixels] = await tab.pixels([network.lines[ride][1]]);
+        assert.ok(pixels > 700, `${size.width}, percorso ${i}: della linea ${lineOf(ride)} si vedono ${pixels} pixel`);
+      }
+      await tab.done();
+    }
+    assert.equal(nameOf(from), 'Ferravilla');
   });
 
   it('posizione negata, lontana o approssimativa: lo dice, e si sceglie a mano', async () => {

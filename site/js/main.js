@@ -653,8 +653,8 @@ function measureWords(regroup = false) {
       .map((element) => {
         const range = document.createRange();
         range.selectNodeContents(element);
-        const box = range.getBoundingClientRect();
-        return [box.left, box.top, box.right, Math.min(box.bottom, element.getBoundingClientRect().bottom)]; // A long journey scrolls.
+        const box = range.getBoundingClientRect(), frame = element.getBoundingClientRect();
+        return [box.left, Math.max(box.top, frame.top), box.right, Math.min(box.bottom, frame.bottom)]; // A long list scrolls: what is out of its frame covers nothing.
       })
       .filter(([left, , right]) => right > left);
     if (view.narrow) {
@@ -997,6 +997,19 @@ function setMode(mode, first) {
   awake = true;
 }
 for (const button of document.querySelectorAll('[data-mode]')) button.addEventListener('click', () => setMode(button.dataset.mode));
+{
+  // On a phone they don't all fit: an arrow says on which side there are others, and goes there.
+  const views = $('nav');
+  const say = () => {
+    const left = views.scrollLeft > 4, right = views.scrollLeft < views.scrollWidth - views.clientWidth - 4;
+    $('header').toggleAttribute('data-before', left);
+    $('header').toggleAttribute('data-after', right);
+  };
+  views.addEventListener('scroll', say, { passive: true });
+  new ResizeObserver(say).observe(views);
+  document.fonts.ready.then(say);
+  for (const arrow of document.querySelectorAll('.more')) arrow.addEventListener('click', () => views.scrollBy({ left: Number(arrow.dataset.way) * views.clientWidth * 0.7, behavior: still.matches ? 'auto' : 'smooth' }));
+}
 
 /** The map of time is centred on the stop, and the circle of the chosen minutes fills the page. */
 function frameTime(instant) {
@@ -1058,6 +1071,7 @@ function frameTrip() {
 function fitTrip() {
   trip.frame = false;
   const box = clearRoom();
+  if (box.bottom - box.top < 40) return; // Letters too big for this page: there is no map to speak of.
   const { west, east, south, north } = shown.laid.box;
   const [wide, tall] = [Math.max(700, east - west), Math.max(700, north - south)];
   const fit = Math.min(((box.right - box.left) * 0.8) / wide, ((box.bottom - box.top) * 0.78) / tall);
