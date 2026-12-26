@@ -29,4 +29,4 @@ createServer(async (request, response) => {
     console.error(error.code === 'EADDRINUSE' ? `La porta ${port} è occupata. Prova: PORT=4180 npm start` : error.message);
     process.exitCode = 1;
   })
-  .listen(port, 'localhost', () => console.log(`Fermate: http://localhost:${port}`));
+  .listen(port, 'localhost', () => console.log(`Eccolo: http://localhost:${port}`));
