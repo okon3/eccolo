@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Fermate: dove arrivi in autobus da Bologna e Ferrara</title>
-    <meta name="description" content="Passa su una fermata TPER e guarda dove arrivi, minuto per minuto, con gli orari veri.">
+    <title>Fermate: il prossimo autobus a Bologna e Ferrara</title>
+    <meta name="description" content="Quando passa il prossimo autobus TPER, dove cambiare e fin dove arrivi, minuto per minuto.">
     <meta name="theme-color" content="#bddcee">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="preload" href="fonts/encode-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -17,7 +17,7 @@
 
     <header data-words>
       <nav aria-label="Vista">
-        <button type="button" data-mode="arrivo">Dove arrivo</button>
+        <button type="button" data-mode="arrivo">Prossimo autobus</button>
         <button type="button" data-mode="tempo">Mappa del tempo</button>
         <button type="button" data-mode="incontro">Troviamoci</button>
         <button type="button" data-mode="casa">Ultimo per casa</button>
@@ -29,6 +29,7 @@
       <div id="say">
         <h1 data-words>Carico le fermate e gli orari.</h1>
         <p id="hint" data-words></p>
+        <div id="acts" hidden></div>
         <div id="steps" data-words hidden></div>
       </div>
     </main>

@@ -42,6 +42,35 @@ export class Timetable {
     return day >= 0 && day < this.days && (this.calendars[calendar][day >> 3] >> (day & 7)) & 1;
   }
 
+  /** The trips of the season that leave from a stop, line by line, each with how long after its start it is here. */
+  serving(stop, links) {
+    const lines = new Map();
+    for (const { line, links: route, profiles } of this.patterns) {
+      for (let i = 0; i < route.length; i++) {
+        if (links.from[route[i]] !== stop) continue;
+        if (!lines.has(line)) lines.set(line, []);
+        for (const { depart, start, calendar } of profiles) lines.get(line).push({ start, calendar, after: depart[i], end: links.to[route.at(-1)] });
+      }
+    }
+    return lines;
+  }
+
+  /** The first of these trips from `day` on. A day goes from `begins` to the same hour of the morning after. */
+  first(runs, day, begins) {
+    for (let on = day; on < this.days; on++) {
+      let time = Infinity;
+      for (const { start, calendar, after } of runs) {
+        for (let i = 0; i < start.length; i++) {
+          const at = start[i] + after;
+          if (at >= begins && at < time && this.runs(calendar[i], on)) time = at;
+          if (at < begins && at + DAY < time && this.runs(calendar[i], on + 1)) time = at + DAY;
+        }
+      }
+      if (time < begins + DAY) return { day: on, time };
+    }
+    return null;
+  }
+
   /**
    * One date as a list of connections, each a bus going from one stop to the next, in order of departure.
    * Times are seconds from midnight. The list starts with the buses of the evening before that are still

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Dove arrivi in autobus da ogni fermata TPER, con gli orari veri.",
+  "description": "Il prossimo autobus, dove cambiare e fin dove si arriva da ogni fermata TPER.",
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node tools/serve.mjs",

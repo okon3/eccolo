@@ -40,9 +40,15 @@ export async function openChrome() {
     });
 
   return {
-    /** A window of its own. `phone`: a touch screen. `before`: a script that runs ahead of the page. `block`: addresses that don't answer. */
-    async tab(url, { width = 1440, height = 900, scale = 1, phone = false, reduced = false, slowdown = 1, before, block = [] } = {}) {
-      const { targetId } = await call('Target.createTarget', { url: 'about:blank', newWindow: true });
+    /**
+     * A window of its own. `phone`: a touch screen. `before`: a script that runs ahead of the page. `block`: addresses that don't answer.
+     * `place`: where the phone is, as [latitude, longitude, metres of doubt]; null if the person says no.
+     */
+    async tab(url, { width = 1440, height = 900, scale = 1, phone = false, reduced = false, slowdown = 1, before, block = [], place } = {}) {
+      // Permissions belong to a profile: who has a place has a profile of their own.
+      const { browserContextId } = place === undefined ? {} : await call('Target.createBrowserContext');
+      if (place !== undefined) await call('Browser.setPermission', { browserContextId, permission: { name: 'geolocation' }, setting: place ? 'granted' : 'denied' });
+      const { targetId } = await call('Target.createTarget', { url: 'about:blank', newWindow: true, browserContextId });
       const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
       const send = (method, params) => call(method, params, sessionId);
       const errors = [];
@@ -56,6 +62,8 @@ export async function openChrome() {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: phone });
       if (phone) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       if (reduced) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      const stand = ([latitude, longitude, accuracy = 15]) => send('Emulation.setGeolocationOverride', { latitude, longitude, accuracy });
+      if (place) await stand(place);
       if (before) await send('Page.addScriptToEvaluateOnNewDocument', { source: before });
       if (block.length) await send('Network.setBlockedURLs', { urls: block });
       await send('Page.navigate', { url });
@@ -84,6 +92,7 @@ export async function openChrome() {
         until,
         send,
         errors,
+        stand,
         move: (x, y) => mouse('mouseMoved', x, y),
         async click(x, y) {
           await mouse('mouseMoved', x, y);
@@ -121,6 +130,22 @@ export async function openChrome() {
         async shot(path) {
           const { data } = await send('Page.captureScreenshot', { format: 'png' });
           writeFileSync(path, Buffer.from(data, 'base64'));
+        },
+        /** How many pixels of the page are of each of these colours, as 'e2001a'. */
+        async pixels(colours) {
+          const { data } = await send('Page.captureScreenshot', { format: 'png' });
+          return run(`(async () => {
+            const image = new Image();
+            image.src = 'data:image/png;base64,${data}';
+            await image.decode();
+            const canvas = new OffscreenCanvas(image.width, image.height), pen = canvas.getContext('2d');
+            pen.drawImage(image, 0, 0);
+            const dots = new Uint32Array(pen.getImageData(0, 0, image.width, image.height).data.buffer);
+            return ${JSON.stringify(colours)}.map((colour) => {
+              const [r, g, b] = [0, 2, 4].map((at) => parseInt(colour.slice(at, at + 2), 16));
+              return dots.reduce((sum, dot) => sum + (Math.abs((dot & 255) - r) < 5 && Math.abs(((dot >> 8) & 255) - g) < 5 && Math.abs(((dot >> 16) & 255) - b) < 5), 0);
+            });
+          })()`);
         },
         close: () => call('Target.closeTarget', { targetId }),
       };

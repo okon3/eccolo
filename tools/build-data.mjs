@@ -7,6 +7,7 @@
 // site/data/roads.pack      the road between each stop and the next
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
+import { toMetres } from '../site/js/ground.js';
 import { Writer } from './bytes.mjs';
 import { readTable, unzip } from './files.mjs';
 import { readable } from './names.mjs';
@@ -14,11 +15,6 @@ import { CITIES, PLACES } from './places.mjs';
 import { FAR, cut, placeStops, pointAt, simplify } from './roads.mjs';
 
 const FEEDS = ['gommagtfsbo', 'gommagtfsfe', 'gtfsmex'];
-
-// Piazza Maggiore: every coordinate is in metres east and north of here.
-const ORIGIN = { lat: 44.49381, lon: 11.34302 };
-const NORTH = 111_130;
-const EAST = 111_320 * Math.cos((44.6 * Math.PI) / 180);
 
 // Lines that run only if somebody calls. The others are recognised by their notes, see `booking`.
 const ON_CALL = new Set(['gommagtfsbo/432', 'gommagtfsbo/437']);
@@ -51,7 +47,7 @@ for (const feed of FEEDS) {
   read('stops.txt', ['stop_id', 'stop_name', 'stop_lat', 'stop_lon', 'location_type'], ([id, name, lat, lon, type]) => {
     if (type && type !== '0') return;
     if (!(lat > 43.7 && lat < 45.3 && lon > 10.5 && lon < 12.6)) problems.push(`${feed}: fermata ${id} fuori zona (${lat}, ${lon})`);
-    const place = { id, name, x: (lon - ORIGIN.lon) * EAST, y: (lat - ORIGIN.lat) * NORTH, feed, passages: 0 };
+    const place = { id, name, ...toMetres(lat, lon), feed, passages: 0 };
     const twin = stops.get(id);
     if (!twin) stops.set(id, place);
     else if (Math.hypot(twin.x - place.x, twin.y - place.y) > 100) problems.push(`Il codice ${id} indica due fermate diverse`);
@@ -94,7 +90,8 @@ for (const feed of FEEDS) {
   });
 
   read('shapes.txt', ['shape_id', 'shape_pt_lat', 'shape_pt_lon', 'shape_pt_sequence'], ([id, lat, lon, order]) => {
-    group(shapes, key(id), () => []).push([(lon - ORIGIN.lon) * EAST, (lat - ORIGIN.lat) * NORTH, +order]);
+    const { x, y } = toMetres(lat, lon);
+    group(shapes, key(id), () => []).push([x, y, +order]);
   });
 
   // Some trips run only if booked the day before. The notes say which ones, in words.

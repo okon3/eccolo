@@ -150,3 +150,69 @@ test('meeting where the last one arrives first', () => {
   assert.equal(minutes[C], 10);
   assert.deepEqual([each[0][C], each[1][C]], [10, 6]);
 });
+
+const told = ({ day, ways }) => [day, ...ways.map(({ leaves, arrives, steps }) => [leaves, arrives].map((t) => `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}`).join('–') + ` ${steps.map(({ line }) => line ?? 'a piedi').join(', ')}`)];
+
+test('the next journeys, without those that leave before another and get there after it', () => {
+  const router = network([
+    [1, [A, B, C], ['8:10', '8:15', '8:20'], [0]],
+    [2, [A, B, C], ['8:05', '8:15', '8:25'], [0]],
+    [1, [A, B, C], ['8:40', '8:45', '8:50'], [0]],
+    [1, [A, B, C], ['9:10', '9:15', '9:20'], [0]],
+  ]);
+  assert.deepEqual(told(router.ways(0, A, [C], seconds('8:00'))), [0, '8:10–8:20 1', '8:40–8:50 1', '9:10–9:20 1']);
+  assert.deepEqual(told(router.ways(0, A, [C], seconds('8:11'), { many: 1 })), [0, '8:40–8:50 1']);
+});
+
+test('nobody changes bus to save two minutes', () => {
+  const direct = [1, [A, B, C, D], ['8:00', '8:05', '8:10', '8:20'], [0]], feeder = [2, [A, B, C], ['8:00', '8:04', '8:08'], [0]];
+  const little = network([direct, feeder, [3, [C, D], ['8:12', '8:18'], [0]]]);
+  assert.deepEqual(told(little.ways(0, A, [D], seconds('7:50'))), [0, '8:00–8:20 1']);
+  const much = network([direct, feeder, [3, [C, D], ['8:10', '8:12'], [0]]]);
+  assert.deepEqual(told(much.ways(0, A, [D], seconds('7:50'))), [0, '8:00–8:12 2, 3']);
+});
+
+test('on foot at both ends, and when it is close enough only on foot', () => {
+  const router = network([[1, [A, B, C], ['8:10', '8:15', '8:20'], [0]], [2, [F, E], ['8:30', '8:40'], [0]]]);
+  const { ways: [there] } = router.ways(0, A, [F], seconds('8:00'));
+  assert.deepEqual(there.steps.map((s) => [s.line, s.from, s.to]), [[1, A, C], [undefined, C, F]]);
+  assert.equal(there.arrives, seconds('8:20') + 104);
+  const { ways: [from] } = router.ways(0, C, [E], seconds('8:00'));
+  assert.deepEqual(from.steps.map((s) => [s.line, s.from, s.to]), [[undefined, C, F], [2, F, E]]);
+  assert.equal(from.leaves, seconds('8:30') - 104, 'it leaves in time to walk there, no sooner');
+  assert.deepEqual(told(router.ways(0, C, [F], seconds('8:00'))), [0, '8:00–8:01 a piedi']);
+});
+
+test('a bus that may be late comes before the others, and does not take their place', () => {
+  const router = network([['8:00', '8:05', '8:10'], ['8:20', '8:25', '8:30'], ['8:40', '8:45', '8:50']].map((times, i) => [1, [A, B, C], times, i ? [0, 1] : [0]]));
+  assert.deepEqual(told(router.ways(0, A, [C], seconds('8:03'), { many: 1 })), [0, '8:20–8:30 1']);
+  assert.deepEqual(told(router.ways(0, A, [C], seconds('8:03'), { many: 1, late: 600 })), [0, '8:00–8:10 1', '8:20–8:30 1']);
+  const { ways } = router.ways(0, A, [C], seconds('8:42'), { many: 1, late: 600 });
+  assert.deepEqual(ways.map(({ day, leaves }) => [day, leaves]), [[0, seconds('8:40')], [1, seconds('8:20')]], 'the last of the day, then those of the next');
+});
+
+test('nothing more today: the first date there is, or nothing at all', () => {
+  const router = network([[1, [A, B, C], ['8:10', '8:15', '8:20'], [0, 2]]]);
+  assert.deepEqual(told(router.ways(0, A, [C], seconds('8:11'))), [2, '8:10–8:20 1']);
+  assert.deepEqual(told(router.ways(0, A, [C], seconds('8:11'), { days: 1 })), [0]);
+  assert.deepEqual(told(router.ways(0, C, [A], seconds('8:00'))), [0]);
+});
+
+test('the day of a stop: what comes, what has finished, what is for other days', () => {
+  const router = network([
+    [1, [A, B, C], ['8:00', '8:05', '8:10'], [0, 1, 2]],
+    [1, [A, B], ['8:20', '8:25'], [0]],
+    [1, [A, B, C], ['9:00', '9:05', '9:10'], [0]],
+    [2, [A, B], ['7:00', '7:05'], [0, 2]],
+    [3, [A, B], ['12:00', '12:05'], [2]],
+    [4, [B, C], ['12:00', '12:05'], [0]],
+    [5, [D, C, B, A], ['10:00', '10:05', '10:10', '10:15'], [0]],
+  ]);
+  const { next, over, absent } = router.calls(0, A, seconds('8:10'));
+  assert.deepEqual(next, [{ line: 1, towards: B, times: [seconds('8:20')] }, { line: 1, towards: C, times: [seconds('9:00')] }]);
+  assert.deepEqual(over, [{ line: 2, last: seconds('7:00'), back: { day: 2, time: seconds('7:00') } }]);
+  assert.deepEqual(absent, [{ line: 3, back: { day: 2, time: seconds('12:00') } }], 'line 4 is not from here, line 5 ends here');
+  assert.deepEqual(router.calls(0, A, seconds('8:10'), 900).next[0].times, [seconds('8:00'), seconds('9:00')], 'and what may be late');
+  assert.deepEqual(router.calls(2, A, seconds('13:00')).over.map(({ line, back }) => [line, back]), [[3, null], [1, null], [2, null]]);
+  assert.deepEqual(router.about(A), { lines: [1, 2, 3], ends: [B, C] });
+});

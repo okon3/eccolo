@@ -16,6 +16,10 @@ const answers = {
   journey: ({ day, from, to, time, horizon }) => ({ journey: router.journey(day, from, time, to, horizon) }),
   /** From one stop, the last journey that is home in time. */
   last: ({ day, from, home, latest, time }) => ({ journey: router.journey(day, from, latest, home, Math.floor(time) - latest) }),
+  /** What the first view asks: how to get there, or what stops here. */
+  ways: ({ day, from, to, time, many, days, late }) => router.ways(day, from, to, time, { many, days, late }),
+  calls: ({ day, stop, time, late }) => router.calls(day, stop, time, late),
+  about: ({ stops }) => ({ stops: stops.map((stop) => router.about(stop)) }),
   board: ({ day, stop, time }) => router.board(day, stop, time),
   traffic: ({ day }) => ({ buses: router.traffic(day) }),
   /** Every movement of a date, for the film of the day. A bus stays at a stop until it leaves again. */

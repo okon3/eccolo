@@ -10,6 +10,10 @@ export const WALK = {
   change: 60, // Seconds to get off one bus and onto the next.
 };
 export const HORIZON = 90 * 60; // Past an hour and a half, you are travelling rather than getting around.
+/** What people would rather avoid, when they choose a journey. A change is worth four minutes, a minute on foot counts double. */
+export const BOTHER = { change: 240, walk: 2 };
+/** A day of buses goes from four to four. */
+const BEGINS = 4 * 3600, ENDS = 28 * 3600;
 
 /** Timetables are read by the second, but while the day plays the hour falls in between. */
 const whole = Math.ceil;
@@ -188,13 +192,7 @@ export class Router {
         steps.unshift({ from: -1 - enter, to: exit });
         continue;
       }
-      const links = [];
-      for (let c = exit; c >= 0; c = plan.before[c]) {
-        links.unshift(plan.link[c]);
-        if (c === enter) break;
-      }
-      const bus = plan.trip[enter];
-      steps.unshift({ from: plan.from[enter], to: plan.to[exit], line: plan.tripLine[bus], towards: plan.tripEnd[bus], leaves: plan.depart[enter], arrives: plan.arrive[exit], links });
+      steps.unshift(this.#ride(plan, enter, exit));
     }
     // Walks have no timetable: they start when you get there.
     let clock = time;
@@ -206,6 +204,128 @@ export class Router {
       clock = step.arrives;
     }
     return { leaves: time, arrives: this.arrive[target], steps };
+  }
+
+  /** A bus from one connection to another, both included. */
+  #ride(plan, enter, exit) {
+    const links = [];
+    for (let c = exit; c >= 0; c = plan.before[c]) {
+      links.unshift(plan.link[c]);
+      if (c === enter) break;
+    }
+    const bus = plan.trip[enter];
+    return { from: plan.from[enter], to: plan.to[exit], line: plan.tripLine[bus], towards: plan.tripEnd[bus], leaves: plan.depart[enter], arrives: plan.arrive[exit], links };
+  }
+
+  /**
+   * The next journeys from `source` to any of `targets`, in order of departure: each leaves later than the one
+   * before and is worth waiting for. Unlike the others, this doesn't look for the earliest arrival whatever it
+   * takes: a change or a walk has to be worth the trouble. If the day has none left, the days after are tried.
+   * First come those that should have left in the last `late` seconds.
+   */
+  ways(day, source, targets, time, { many = 4, days = 7, late = 0 } = {}) {
+    time = whole(time);
+    const last = new Int32Array(this.count).fill(-1); // On foot from here to the nearest target.
+    const target = new Uint16Array(this.count);
+    for (const one of targets) {
+      for (let k = this.nearFrom[one]; k < this.nearFrom[one + 1]; k++) {
+        if (last[this.near[k]] >= 0 && last[this.near[k]] <= this.nearSeconds[k]) continue;
+        last[this.near[k]] = this.nearSeconds[k];
+        target[this.near[k]] = one;
+      }
+    }
+    for (const one of targets) last[one] = 0;
+    const onFoot = last[source];
+    const walk = onFoot > 0 ? [{ leaves: time, arrives: time + onFoot, steps: [{ from: source, to: target[source], leaves: time, arrives: time + onFoot }] }] : [];
+    let before = [];
+    for (let on = day; on <= day + days && on < this.timetable.days; on++) {
+      const plan = this.day(on), start = on === day ? time : BEGINS;
+      const end = plan.begins.length - 2;
+      let found = [];
+      for (const span of [2.5 * 3600, 6 * 3600, end]) {
+        const until = Math.min(start + span, end);
+        found = this.#profile(plan, source, on === day ? Math.max(0, time - late) : BEGINS, start, until, last, target, many, onFoot > 0 ? onFoot * BOTHER.walk : NEVER);
+        if (found.filter(({ leaves }) => leaves >= start).length >= many || until === end) break;
+      }
+      if (on === day) before = found.filter(({ leaves }) => leaves < time);
+      const coming = [...walk, ...found.filter(({ leaves }) => leaves >= start)].slice(0, many);
+      if (coming.length) return { day: on, ways: [...before.map((way) => ({ ...way, day })), ...coming.map((way) => ({ ...way, day: on }))] };
+    }
+    return { day, ways: before.map((way) => ({ ...way, day })) };
+  }
+
+  /**
+   * The timetable read backwards from `until`. Each stop keeps its useful departures, the last one first: when it
+   * leaves, and the arrival it leads to with what it costs in changes and walks. A bus is worth what you can do from
+   * its next stops: get off for good, change, or stay.
+   */
+  #profile(plan, source, time, start, until, last, target, many, onFoot) {
+    const { nearFrom, near, nearSeconds } = this;
+    const { depart, arrive, from, to, trip } = plan;
+    this.#scan(plan, source, time, until - time); // Buses that nobody can catch in time don't count.
+    const { ready } = this;
+    const useful = new Array(this.count);
+    const worth = new Float64Array(plan.trips).fill(NEVER);
+    const exit = new Int32Array(plan.trips);
+    /** Among those that leave at `when` or later, the first is also the best. */
+    const next = (stop, when) => {
+      const all = useful[stop];
+      if (!all) return null;
+      let i = all.length - 1;
+      while (i >= 0 && all[i].leaves < when) i--;
+      return i < 0 ? null : all[i];
+    };
+    const add = (stop, leaves, cost, enter, off) => {
+      const all = (useful[stop] ??= []);
+      let i = all.length;
+      while (i > 0 && all[i - 1].leaves < leaves) i--;
+      if (i > 0 && all[i - 1].cost <= cost) return;
+      if (i > 0 && all[i - 1].leaves === leaves) i--;
+      let worse = i;
+      while (worse < all.length && all[worse].cost >= cost) worse++;
+      if (i === all.length) all.push({ leaves, cost, enter, exit: off });
+      else all.splice(i, worse - i, { leaves, cost, enter, exit: off });
+    };
+
+    for (let c = plan.begins[until + 1] - 1; c >= plan.begins[time]; c--) {
+      const bus = trip[c], stop = to[c], when = arrive[c];
+      let best = worth[bus];
+      if (last[stop] >= 0 && when + last[stop] * BOTHER.walk < best) {
+        best = when + last[stop] * BOTHER.walk;
+        exit[bus] = c;
+      }
+      const change = next(stop, when + WALK.change);
+      if (change && change.cost + BOTHER.change < best) {
+        best = change.cost + BOTHER.change;
+        exit[bus] = c;
+      }
+      worth[bus] = best;
+      const start = from[c], leaves = depart[c];
+      if (best >= NEVER || ready[start] > leaves) continue;
+      add(start, leaves, best, c, exit[bus]);
+      for (let k = nearFrom[start]; k < nearFrom[start + 1]; k++) add(near[k], leaves - nearSeconds[k], best + nearSeconds[k] * (BOTHER.walk - 1), c, exit[bus]);
+    }
+
+    const whole_ = until === plan.begins.length - 2;
+    // A journey that ends past `until` might have a better one just out of sight.
+    const found = (useful[source] ?? []).filter(({ leaves, cost }) => leaves >= time && (whole_ || cost <= until) && cost < leaves + onFoot);
+    // Two that leave in the same minute and get there together are one choice, not two.
+    const twin = (one, i, all) => i && one.leaves - all[i - 1].leaves < 60 && one.cost - all[i - 1].cost < 60 * BOTHER.walk;
+    return found.reverse().filter((one, i, all) => !twin(one, i, all)).filter(({ leaves }) => leaves < start || many-- > 0).map((first) => {
+      const steps = [];
+      let at = source, clock = first.leaves;
+      for (let one = first; ; ) {
+        if (from[one.enter] !== at) steps.push({ from: at, to: from[one.enter], leaves: clock, arrives: clock + this.#walk(at, from[one.enter]) });
+        steps.push(this.#ride(plan, one.enter, one.exit));
+        at = to[one.exit];
+        clock = arrive[one.exit];
+        const change = next(at, clock + WALK.change);
+        if (last[at] >= 0 && !(change && change.cost + BOTHER.change < clock + last[at] * BOTHER.walk)) break;
+        one = change;
+      }
+      if (last[at] > 0) steps.push({ from: at, to: target[at], leaves: clock, arrives: (clock += last[at]) });
+      return { leaves: first.leaves, arrives: clock, steps };
+    });
   }
 
   #walk(from, to) {
@@ -307,6 +427,50 @@ export class Router {
       next.get(line).count++;
     }
     return { passages, next: [...next.values()] };
+  }
+
+  /**
+   * The whole day of a stop. `next`: what leaves from `time` on, one entry for each line and terminus, and what should
+   * have left in the last `late` seconds. `over`: the lines that have had their last bus. `absent`: those that stop
+   * here on other days. Both say when they are `back`.
+   */
+  calls(day, stop, time, late = 0) {
+    time = whole(time);
+    const plan = this.day(day);
+    const until = Math.max(ENDS, time + 7200);
+    const next = new Map(), lastOf = new Map();
+    for (let c = plan.begins[Math.min(BEGINS, time)]; c < plan.count && plan.depart[c] < until; c++) {
+      if (plan.from[c] !== stop) continue;
+      const bus = plan.trip[c], line = plan.tripLine[bus], towards = plan.tripEnd[bus];
+      lastOf.set(line, plan.depart[c]);
+      if (plan.depart[c] < time - late) continue;
+      const key = line * 65_536 + towards;
+      if (!next.has(key)) next.set(key, { line, towards, times: [] });
+      next.get(key).times.push(plan.depart[c]);
+    }
+    const over = [], absent = [];
+    for (const [line, runs] of this.timetable.serving(stop, this.links)) {
+      const last = lastOf.get(line);
+      if (last >= time) continue;
+      const back = this.timetable.first(runs, day + 1, BEGINS);
+      if (last !== undefined) over.push({ line, last, back });
+      else if (back) absent.push({ line, back });
+    }
+    absent.sort((a, b) => a.back.day - b.back.day || a.back.time - b.back.time);
+    return { next: [...next.values()], over: over.sort((a, b) => b.last - a.last), absent };
+  }
+
+  /** What tells a stop from the one across the road: its lines, and where most of its buses go. */
+  about(stop) {
+    const ends = new Map(), lines = new Map();
+    for (const [line, runs] of this.timetable.serving(stop, this.links)) {
+      for (const { start, end } of runs) {
+        ends.set(end, (ends.get(end) ?? 0) + start.length);
+        lines.set(line, (lines.get(line) ?? 0) + start.length);
+      }
+    }
+    const most = (map) => [...map].sort((a, b) => b[1] - a[1]).map(([key]) => key);
+    return { lines: most(lines), ends: most(ends).slice(0, 2) };
   }
 
   /** How many buses are on the road, every five minutes from midnight to the end of the night. */

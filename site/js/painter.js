@@ -47,16 +47,18 @@ const ROAD_VERTEX = `${COMMON}
 layout(location = 0) in uvec4 ends;   // From stop, to stop, piece of road.
 layout(location = 1) in vec4 line;    // Metres.
 layout(location = 2) in vec2 along;   // How far along the piece, 0 to 1.
+layout(location = 3) in vec3 hue;     // Of the line, when a journey shows them.
 uniform sampler2D stops, times;
 uniform float clock, clockBefore, before, thin, thick;
 uniform int kind;
 uniform float fade;                   // Trails: seconds to fade.
 uniform float bare;                   // 1: unlit roads are gone.
-flat out vec4 when; out float part; out float side; flat out float wide;
+flat out vec4 when; out float part; out float side; flat out float wide; flat out vec3 tint; out vec3 round;
 void main() {
   vec4 a = texelFetch(stops, cell(int(ends.x)), 0), b = texelFetch(stops, cell(int(ends.y)), 0);
   when = texelFetch(times, cell(int(ends.z)), 0);
-  bool lit = kind == 2 || (kind == 1 ? clock - when.x < fade * 5. : (min(when.x, when.y) <= clock || (before > 0. && min(when.z, when.w) <= clockBefore)));
+  tint = hue;
+  bool lit = kind >= 2 || (kind == 1 ? clock - when.x < fade * 5. : (min(when.x, when.y) <= clock || (before > 0. && min(when.z, when.w) <= clockBefore)));
   float t = float(gl_VertexID & 1);
   side = float(gl_VertexID >> 1) * 2. - 1.;
   part = mix(along.x, along.y, t);
@@ -68,6 +70,12 @@ void main() {
   way = far > .001 ? way / far : vec2(1., 0.);
   wide = lit ? thick : thin;
   vec2 corner = mix(p, q, t) + vec2(-way.y, way.x) * side * wide + way * (t * 2. - 1.) * wide * .6;
+  if (kind >= 2) {
+    // A journey is thick enough for its bends to be seen: round ones, with a pixel to spare for the edge.
+    float out_ = wide + 1.;
+    corner = mix(p, q, t) + vec2(-way.y, way.x) * side * out_ + way * (t * 2. - 1.) * out_;
+    round = vec3(side * out_, mix(-out_, far + out_, t), far);
+  }
   float depth = .98;
   if (lit) depth = kind == 1 ? .5 + clamp((clock - when.x) / (fade * 4.), 0., 1.) * .4 : (min(when.x, when.y) <= clock ? clamp(when.x / 600., 0., .8) : .9);
   gl_Position = place(corner, depth);
@@ -78,10 +86,14 @@ precision highp float;
 precision highp int;
 ${LIGHT}
 uniform float thin; uniform int kind; uniform float fade; uniform float bare;
-flat in vec4 when; in float part; in float side; flat in float wide;
+flat in vec4 when; in float part; in float side; flat in float wide; flat in vec3 tint; in vec3 round;
 out vec4 paint;
 void main() {
-  if (kind == 2) { paint = vec4(mix(ground, tip, hush()), 1.); return; }
+  if (kind >= 2) {
+    float a = clamp((wide - length(vec2(round.x, round.y - clamp(round.y, 0., round.z)))) * ratio + .5, 0., 1.);
+    paint = vec4(mix(ground, kind == 3 ? tint : tip, hush()) * a, a);
+    return;
+  }
   vec3 c = road;
   bool lit = false;
   float t = mix(when.x, when.y, part);
@@ -183,7 +195,7 @@ export function makePainter(canvas, { stops, links, weight }) {
   const times = new Float32Array(WIDE * tall(links.count) * 4);
   const minutes = new Float32Array(count * 2);
   let made, ratio = 1, width = 1, height = 1;
-  let journey = [], pathBits = 0;
+  let journey = [], hues = null, pathBits = 0;
   let newPlaces = true, newTimes = true, newMinutes = true;
 
   function program(vertex, fragment) {
@@ -284,7 +296,9 @@ export function makePainter(canvas, { stops, links, weight }) {
     made.pathLine = buffer(0, gl.DYNAMIC_DRAW);
     attribute(1, 4, gl.FLOAT, 24, 0);
     attribute(2, 2, gl.FLOAT, 24, 16);
-    for (const at of [0, 1, 2]) gl.vertexAttribDivisor(at, 1);
+    made.pathHues = buffer(0, gl.DYNAMIC_DRAW);
+    attribute(3, 3, gl.FLOAT, 0, 0);
+    for (const at of [0, 1, 2, 3]) gl.vertexAttribDivisor(at, 1);
 
     made.dots = gl.createVertexArray();
     gl.bindVertexArray(made.dots);
@@ -308,9 +322,10 @@ export function makePainter(canvas, { stops, links, weight }) {
 
   /** The roads of the journey on show, to draw again on top. */
   function layPath() {
-    const ends = [], line = [];
-    for (const link of journey) {
+    const ends = [], line = [], paint = [];
+    for (const [i, link] of journey.entries()) {
       const [a, b] = [made.firstBit[link], made.firstBit[link + 1]];
+      for (let bit = a; bit < b; bit++) paint.push(...(hues?.[i] ?? [0, 0, 0]));
       ends.push(...made.ends.subarray(a * 4, b * 4));
       line.push(...made.line.subarray(a * 6, b * 6));
     }
@@ -319,6 +334,8 @@ export function makePainter(canvas, { stops, links, weight }) {
     gl.bufferData(gl.ARRAY_BUFFER, Uint16Array.from(ends), gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, made.pathLine);
     gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(line), gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, made.pathHues);
+    gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(paint), gl.DYNAMIC_DRAW);
   }
   setUp();
   canvas.addEventListener('webglcontextlost', (event) => event.preventDefault());
@@ -338,8 +355,10 @@ export function makePainter(canvas, { stops, links, weight }) {
       if (what === 'times') newTimes = true;
       if (what === 'minutes') newMinutes = true;
     },
-    path(list) {
+    /** `colours`: one for each piece of road, or none for a journey all of one colour. */
+    path(list, colours = null) {
       journey = list;
+      hues = colours;
       layPath();
     },
     resize(w, h, most = 2) {
@@ -392,9 +411,13 @@ export function makePainter(canvas, { stops, links, weight }) {
       gl.disable(gl.DEPTH_TEST);
       if (pathBits) {
         gl.useProgram(made.road.it);
-        set(made.road.uniform, { kind: 2, thick: view.pathThick });
         gl.bindVertexArray(made.path);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, pathBits);
+        // The colour of the line, inside an edge that stands out on any sky, inside a gap from the rest of the map.
+        const coats = hues ? [[2, view.pathThick + 4.5, view.ground], [2, view.pathThick + 1.9, view.tip], [3, view.pathThick + 0.4, view.tip]] : [[2, view.pathThick, view.tip]];
+        for (const [kind, thick, tip] of coats) {
+          set(made.road.uniform, { kind, thick, tip });
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, pathBits);
+        }
       }
       if (markCount) {
         gl.useProgram(made.mark.it);

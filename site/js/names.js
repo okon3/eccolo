@@ -1,4 +1,5 @@
 // Place names, and the circles of the map of time. Drawn on a canvas of their own, above the map.
+import { inkOn } from './format.js';
 import { css } from './sky.js';
 import { METRES_A_MINUTE } from './stage.js';
 
@@ -26,7 +27,7 @@ export function makeNames(canvas, { labels, stopName, byTraffic }) {
       canvas.height = Math.round(h * ratio);
     },
     forget: () => widths.clear(),
-    draw({ project, stage, scale, colours, words, rings, visible, taken }) {
+    draw({ project, stage, scale, colours, words, rings, visible, taken, here, route }) {
       pen.setTransform(ratio, 0, 0, ratio, 0, 0);
       pen.clearRect(0, 0, width, height);
       pen.lineJoin = 'round';
@@ -41,6 +42,66 @@ export function makeNames(canvas, { labels, stopName, byTraffic }) {
         pen.fillStyle = colour;
         pen.fillText(text, x, y);
       };
+
+      if (here) {
+        // You, and how sure the phone is.
+        const [x, y] = project(here.x, here.y);
+        const sure = here.accuracy * scale;
+        if (sure > 12 && sure < 4000) {
+          pen.beginPath();
+          pen.arc(x, y, sure, 0, 7);
+          pen.fillStyle = 'rgb(27 110 243 / 0.13)';
+          pen.fill();
+          pen.lineWidth = 1;
+          pen.strokeStyle = 'rgb(27 110 243 / 0.55)';
+          pen.stroke();
+        }
+        pen.beginPath();
+        pen.arc(x, y, 7, 0, 7);
+        pen.fillStyle = '#1b6ef3';
+        pen.fill();
+        pen.lineWidth = 3;
+        pen.strokeStyle = '#fff';
+        pen.stroke();
+      }
+
+      if (route) {
+        // Where you get on, change and get off, better beside the road than over it; then the number of each line, on its road.
+        const trace = route.trace.map(([east, north]) => project(east, north));
+        const over = ([left, middle], long) => trace.reduce((sum, [x, y]) => sum + (x > left - 4 && x < left + long + 4 && Math.abs(y - middle) < 13), 0);
+        for (const { x: east, y: north, text } of route.stops) {
+          const [x, y] = project(east, north);
+          if (x < 0 || y < 0 || x > width || y > height) continue;
+          const font = `730 15px ${FONT}`, long = wide(text, font);
+          const places = [[x + 13, y], [x - 13 - long, y], [x - long / 2, y - 21], [x - long / 2, y + 21]];
+          const [at] = places.filter(([left, middle]) => left > 4 && left + long < width - 4 && free([left - 3, middle - 11, left + long + 3, middle + 11])).sort((a, b) => over(a, long) - over(b, long));
+          if (!at) continue;
+          boxes.push([at[0] - 5, at[1] - 12, at[0] + long + 5, at[1] + 12]);
+          pen.textAlign = 'left';
+          write(text, ...at, font, css(colours.ink), 6);
+        }
+        for (const { along, text, colour } of route.plates) {
+          const font = `750 14px ${FONT}`, long = Math.max(26, wide(text, font) + 12);
+          for (const [east, north] of along) {
+            const [x, y] = project(east, north);
+            const box = [x - long / 2, y - 11, x + long / 2, y + 11];
+            if (box[0] < 4 || box[1] < 4 || box[2] > width - 4 || box[3] > height - 4 || !free(box)) continue;
+            boxes.push([box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4]);
+            pen.beginPath();
+            pen.roundRect(box[0], box[1], long, 22, 5);
+            pen.fillStyle = `#${colour}`;
+            pen.fill();
+            pen.lineWidth = 2;
+            pen.strokeStyle = css(colours.ink);
+            pen.stroke();
+            pen.textAlign = 'center';
+            pen.font = font;
+            pen.fillStyle = inkOn(colour);
+            pen.fillText(text, x, y + 0.5);
+            break;
+          }
+        }
+      }
 
       if (rings) {
         const [cx, cy] = project(stage.x[rings.source], stage.y[rings.source]);
@@ -89,11 +150,12 @@ export function makeNames(canvas, { labels, stopName, byTraffic }) {
       for (const [stop, text, tier] of labels) {
         if (tier === 0 && (near || rings)) continue;
         if (tier === 2 && !near && !rings) continue;
+        if (route?.stops.some(({ name }) => name === text)) continue; // Already there, in bold.
         put(stop, text, tier === 0 ? 760 : 620, tier === 0 ? 22 : tier === 1 ? 14 : 13.5, tier === 1 ? 0.86 : 0.95);
       }
       // Close enough to read the poles.
-      if (scale > 0.13 && !rings) {
-        const written = new Set();
+      if (scale > 0.13 && !rings && !route?.plates.length) {
+        const written = new Set(route?.stops.map(({ name }) => name));
         for (const stop of byTraffic) {
           const [x, y] = project(stage.x[stop], stage.y[stop]);
           if (x < 0 || y < 0 || x > width || y > height) continue;

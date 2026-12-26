@@ -16,6 +16,7 @@
   --c3: #dc4c26;
   --c4: #d9741a;
   --c5: #b98a3a;
+  --late: color-mix(in oklab, var(--c2) 88%, var(--ink));
   --quiet: color-mix(in oklab, var(--ink) 74%, var(--ground));
   --wash: color-mix(in oklab, var(--ink) 12%, var(--ground));
   --edge: clamp(0.9rem, 2vw, 2rem);
@@ -200,11 +201,14 @@ h1 {
   scrollbar-width: thin;
   scrollbar-color: var(--quiet) transparent;
 }
-/* With a mouse the steps last as long as you point at the map: they have to fit without scrolling. */
+/* With a mouse the steps last as long as you point at the map: they have to fit without scrolling. Not in the first view, where they stay. */
 @media (hover: none) {
   #steps {
     pointer-events: auto;
   }
+}
+[data-view='arrivo'] #steps {
+  pointer-events: auto;
 }
 #steps h2 {
   margin: 0;
@@ -255,6 +259,239 @@ h1 {
   gap: 0.35rem;
   align-items: baseline;
 }
+
+/* ---- The first view: what you can do, what passes, how to get there ---- */
+
+#acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.soft {
+  padding: 0.4rem 0.75rem 0.46rem;
+  border: 0;
+  border-radius: 5px;
+  background: var(--wash);
+  font-weight: 620;
+}
+.soft:hover {
+  background: color-mix(in oklab, var(--ink) 22%, var(--ground));
+}
+#acts [aria-busy] {
+  opacity: 0.7;
+}
+/* A cross-hair, as on every map. */
+#here::before {
+  content: '';
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-right: 0.5em;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: radial-gradient(currentColor 0 32%, transparent 36%);
+}
+#here[aria-busy]::before {
+  animation: look 0.9s ease-in-out infinite alternate;
+}
+@keyframes look {
+  to {
+    scale: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #here[aria-busy]::before {
+    animation: none;
+  }
+}
+
+[data-view='arrivo'] #say #steps {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  justify-items: stretch;
+}
+#steps h3 {
+  margin: 0.7rem 0 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+#steps p {
+  margin: 0;
+  text-wrap: pretty;
+}
+#steps .source {
+  margin-top: 0.6rem;
+  font-size: 0.86rem;
+  color: var(--quiet);
+}
+#steps .late {
+  font-weight: 650;
+  color: var(--late);
+}
+#steps small {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--quiet);
+}
+.seen svg {
+  margin-left: 0.18em;
+  overflow: visible;
+  vertical-align: 0.28em;
+}
+.source .seen svg {
+  margin-left: 0;
+}
+.seen path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.seen circle {
+  fill: currentColor;
+}
+#steps .board {
+  gap: 0;
+}
+#steps .board li {
+  grid-template-columns: 3.2rem 1fr auto;
+  column-gap: 0.25rem;
+  min-height: 2.7rem;
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--wash);
+}
+.board .to {
+  font-weight: 620;
+  line-height: 1.22;
+}
+.board .wait {
+  text-align: right;
+}
+.board .wait b {
+  font-size: 1.12rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#steps .wait small {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+#steps .to small:not(.late) {
+  font-weight: 480;
+}
+#steps .board small time {
+  font-weight: 480;
+}
+#steps .gone li {
+  grid-template-columns: 3.2rem 1fr;
+  column-gap: 0.25rem;
+  font-size: 0.92rem;
+  color: var(--quiet);
+}
+/* Not running: without its colour, which is how you look for a bus. */
+.gone .plate {
+  color: var(--quiet) !important;
+  background: var(--wash) !important;
+}
+
+#steps .ways {
+  gap: 0;
+}
+#steps .ways > li {
+  display: block;
+  border-top: 1px solid var(--wash);
+}
+.ways button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.2rem 0.7rem;
+  align-items: center;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.35rem 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.ways button > b {
+  font-size: 1.06rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ways button:hover > b {
+  text-decoration: underline;
+  text-underline-offset: 0.17em;
+}
+.plates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.ways .sum {
+  font-size: 0.88rem;
+  text-align: right;
+  color: var(--quiet);
+}
+/* Stop by stop: the line has its own colour, as on the map. */
+#steps .legs {
+  gap: 0;
+  padding: 0.1rem 0 0.8rem;
+}
+#steps .legs li {
+  position: relative;
+  grid-template-columns: 3.1rem minmax(0, 1fr);
+  column-gap: 1.75rem;
+}
+#steps .legs .walk {
+  font-size: inherit;
+  white-space: normal;
+}
+.legs li::before,
+.legs .place::after {
+  content: '';
+  position: absolute;
+  left: 3.75rem;
+}
+.legs .ride::before {
+  top: -0.7rem;
+  bottom: -0.7rem;
+  width: 7px;
+  background: var(--line);
+  outline: 1.5px solid var(--ink);
+}
+.legs .walk::before {
+  top: -0.2rem;
+  bottom: -0.2rem;
+  width: 7px;
+  background: radial-gradient(circle, var(--ink) 0 2px, transparent 2.4px) 50% 0 / 7px 7px;
+}
+.legs .place::before {
+  z-index: 1;
+  top: 0.18rem;
+  left: calc(3.75rem - 4.5px);
+  width: 16px;
+  height: 16px;
+  border: 3.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--ground);
+}
+.legs .place::after {
+  display: none;
+}
+.legs .ride,
+.legs .walk {
+  padding: 0.5rem 0;
+}
+.legs .place b {
+  font-weight: 720;
+}
+.legs time .seen {
+  position: absolute;
+}
+
 .remove {
   padding: 0;
   border: 0;
@@ -550,6 +787,10 @@ footer {
   border-radius: 5px;
   background: #fff;
 }
+.panel input::placeholder {
+  color: #4a5077;
+  opacity: 1;
+}
 .panel ul {
   margin: 0.6rem -0.5rem -0.4rem;
   padding: 0;
@@ -565,6 +806,10 @@ footer {
   font-size: 0.88rem;
   font-weight: 450;
   color: #4a5077;
+}
+.panel li.around {
+  display: grid;
+  gap: 0.15rem;
 }
 .panel li:hover,
 .panel li[aria-selected='true'] {
@@ -712,6 +957,49 @@ label + .kinds {
     inset: auto var(--edge) var(--edge) auto;
   }
 }
+/* On a phone the first view is a map with a list below, where the thumb is. The hour is in the sentence. */
+@media (max-width: 52rem) and (min-height: 34.01rem) {
+  [data-view='arrivo'] #reach,
+  [data-view='arrivo'] #strip {
+    display: none;
+  }
+  [data-view='arrivo'] main {
+    bottom: calc(var(--foot, 2.5rem) + 0.7rem);
+  }
+  [data-view='arrivo'] #say {
+    height: 100%;
+    gap: 0.5rem;
+  }
+  [data-view='arrivo'] #say #steps {
+    flex: none;
+    height: var(--sheet);
+    max-height: none;
+    margin-top: auto;
+    padding-top: 0.5rem;
+    font-size: 1rem;
+    overscroll-behavior: contain;
+  }
+  [data-view='arrivo'] #say:has(#steps:not([hidden])) #hint:not(:empty) {
+    display: block;
+  }
+  [data-view='arrivo'] .above {
+    margin-bottom: 0;
+  }
+  [data-view='arrivo'] .soft,
+  [data-view='arrivo'] #acts .solid {
+    padding: 0.42rem 0.7rem 0.5rem;
+  }
+}
+@media (max-width: 23.9rem) and (min-height: 34.01rem) {
+  [data-view='arrivo'] #acts {
+    gap: 0.3rem;
+  }
+  [data-view='arrivo'] .soft,
+  [data-view='arrivo'] #acts .solid {
+    padding-inline: 0.5rem;
+    font-size: 0.92rem;
+  }
+}
 /* On a low page the journey takes the place of the advice. */
 @media (max-height: 52rem) {
   #say:has(#steps:not([hidden])) #hint {
@@ -728,6 +1016,10 @@ label + .kinds {
   #steps ol {
     gap: 0.28rem;
   }
+}
+/* Where you are going is on the map: how far you could get in so many minutes is another matter. */
+[data-going] #reach {
+  visibility: hidden;
 }
 /* A phone on its side: the minutes stay in the sentence, the buttons move to the right of the journey. */
 @media (max-height: 34rem) {
@@ -750,6 +1042,18 @@ label + .kinds {
     max-width: 21.5rem;
     max-height: none;
   }
+  [data-view='arrivo'] #strip {
+    display: none;
+  }
+  [data-view='arrivo'] #say {
+    width: min(23rem, 46vw);
+  }
+  [data-view='arrivo'] main {
+    bottom: 0.7rem;
+  }
+  [data-view='arrivo'] .above {
+    margin-bottom: 0.2rem;
+  }
   .above {
     position: absolute;
     right: 0;
@@ -759,4 +1063,8 @@ label + .kinds {
   h1 {
     font-size: 1.15rem;
   }
+}
+/* An answer to something you did is not advice: it is there on every page. */
+#hint[data-answer] {
+  display: block !important;
 }

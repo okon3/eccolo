@@ -14,6 +14,11 @@ export const minutes = (value) => {
   const rest = whole % 60;
   return `${Math.floor(whole / 60)} h${rest ? ` ${rest} min` : ''}`;
 };
+/** What can be read on a colour: the front of a bus. */
+export const inkOn = (colour) => {
+  const [r, g, b] = [0, 2, 4].map((at) => parseInt(colour.slice(at, at + 2), 16) / 255);
+  return 0.2126 * r ** 2.2 + 0.7152 * g ** 2.2 + 0.0722 * b ** 2.2 > 0.3 ? '#14193a' : '#ffffff';
+};
 export const dayName = (date) => long.format(date);
 export const fullDate = (date) => full.format(date);
 export const toISO = (date) => new Date(date).toISOString().slice(0, 10);

@@ -1,10 +1,14 @@
 // Finding a stop by name.
 const plain = (text) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
-export function makeSearch(panel, { stops, choose }) {
+/**
+ * `nearby`: before anything is written, the stops around as { stop, metres }, or null to show the busiest ones.
+ * `about`: what tells a stop from the one across the road, as [{ plates, towards }].
+ */
+export function makeSearch(panel, { stops, choose, nearby = () => null, about }) {
   const input = panel.querySelector('input');
   const list = panel.querySelector('ul');
-  let places = null, found = [], active = 0;
+  let places = null, found = [], active = 0, asked = 0;
 
   /** The two sides of a road have the same name: one entry, at the busier pole. */
   function index() {
@@ -21,6 +25,9 @@ export function makeSearch(panel, { stops, choose }) {
 
   function look() {
     places ??= index();
+    asked++;
+    const around = input.value.trim() ? null : nearby();
+    if (around) return lookAround(around);
     const words = plain(input.value).split(' ').filter(Boolean);
     const code = input.value.trim();
     const score = (place) => place.weight + (place.name.startsWith(words.join(' ')) ? 1e6 : 0) + (stops.code[place.stop] === code ? 1e7 : 0);
@@ -49,6 +56,33 @@ export function makeSearch(panel, { stops, choose }) {
       list.append(none);
     }
     mark();
+  }
+  /** The stops around, with their lines: two poles with the same name go in opposite directions. */
+  async function lookAround(around) {
+    const mine = asked;
+    found = around;
+    active = 0;
+    const small = (text) => Object.assign(document.createElement('small'), { textContent: text });
+    const items = around.map(({ stop, metres }, i) => {
+      const item = document.createElement('li');
+      item.id = `trovata-${i}`;
+      item.role = 'option';
+      item.className = 'around';
+      item.append(stops.name(stop), ' ', small(`${metres < 1000 ? `${Math.round(metres / 10) * 10} metri` : `${(metres / 1000).toFixed(1).replace('.', ',')} km`}, codice ${stops.code[stop]}`));
+      item.addEventListener('pointerdown', (event) => event.preventDefault());
+      item.addEventListener('click', () => take(i));
+      return item;
+    });
+    list.replaceChildren(...items);
+    mark();
+    const known = await about(around.map(({ stop }) => stop));
+    if (mine !== asked) return;
+    known.forEach(({ plates, towards }, i) => {
+      const line = document.createElement('span');
+      line.className = 'plates';
+      line.append(...plates);
+      items[i].append(line, small(towards));
+    });
   }
   function mark() {
     [...list.children].forEach((item, i) => item.setAttribute('aria-selected', i === active));
@@ -79,5 +113,6 @@ export function makeSearch(panel, { stops, choose }) {
     input.value = '';
     look();
   });
-  panel.addEventListener('toggle', (event) => event.newState === 'open' && input.focus());
+  // On a phone the keyboard would cover the stops around, which are what you want nine times out of ten.
+  panel.addEventListener('toggle', (event) => event.newState === 'open' && !(matchMedia('(hover: none)').matches && nearby()) && input.focus());
 }

@@ -49,6 +49,13 @@ try {
   results.push(await measure('La città che respira', `(n) => { if (n < 0) { ${mode('tempo')}; document.querySelector('#play').click(); } }`, 6));
   results.push(await measure('Verso casa, il tempo scorre', `(n) => { if (n < 0) { ${mode('casa')}; document.querySelector('.pole').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' })); document.querySelector('#play').click(); } }`, 6));
   results.push(await measure('Una giornata, ora di punta', `(n) => { if (n < 0) ${mode('giornata')} }`, 9));
+  // From via Irnerio to another part of the city, with a change.
+  await tab.run(`location.hash = '#vista=arrivo&fermata=303&a=8019&giorno=${day}&ora=7:30'`);
+  await pause(500);
+  await tab.until('globalThis.fermate?.trip.ways.length', 30_000);
+  await pause(4000);
+  results.push(await measure('Percorso, si sposta la mappa', `(n) => { const { goal } = fermate.camera; fermate.camera.go({ x: goal.x + Math.cos(n / 40) * 25, y: goal.y + Math.sin(n / 40) * 25, scale: goal.scale * (1 + Math.sin(n / 60) / 200) }, true); document.querySelector('#map').dispatchEvent(new PointerEvent('pointermove', { clientX: 700, clientY: 400, pointerType: 'mouse', bubbles: true })); }`, 5));
+  results.push(await measure('Percorso, il tempo scorre', `(n) => { if (n < 0) document.querySelector('#play').click() }`, 5));
   console.log(`${phone ? `Telefono simulato 390×844, 3x, processore ${slowdown} volte più lento` : 'Schermo 1440×900'}`);
   for (const r of results) console.log(`${r.label.padEnd(28)} ${r.fps.toFixed(0).padStart(3)} fps, 95% dei fotogrammi sotto ${r.slow.toFixed(1)} ms, ${r.late} oltre 34 ms, lavoro ${r.work.toFixed(1)} ms${r.answers ? `; ${r.answers} ricalcoli, risposta in ${r.answer.toFixed(1)} ms (95% sotto ${r.worst.toFixed(1)}), ${r.lit} fermate accese alla fine` : ''}`);
 } finally {
