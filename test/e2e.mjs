@@ -46,7 +46,10 @@ const HELP = `globalThis.prova = {
   },
   settled: () => { const { now, goal } = fermate.camera; return Math.abs(now.scale / goal.scale - 1) < 1e-3 && Math.hypot(now.x - goal.x, now.y - goal.y) * now.scale < 0.5; },
   lit: () => (fermate.light.result?.stop ?? fermate.state.stop) === fermate.state.stop && fermate.light.clock > 1e4 && prova.settled(),
-};`;
+};
+// What is shared or copied stops here.
+navigator.share = async ({ url }) => { prova.sent = ['share', url]; };
+navigator.clipboard.writeText = async (url) => { prova.sent = ['copy', url]; };`;
 
 /** The page believes it is another moment. `later`, in the page, is how many minutes have gone by since. */
 const fake = (date) => `{ globalThis.later = 0; const Real = Date, gap = Real.parse('${date}') - Real.now(), now = () => Real.now() + gap + later * 60_000; globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [now()])); } static now() { return now(); } }; }`;
@@ -65,6 +68,11 @@ const opened = async (address, options) => {
   tab.lit = () => tab.until('prova.lit()', 12_000);
   tab.press = async (selector, n) => tab.click(...(await tab.run(`prova.middle(${JSON.stringify(selector)}, ${n ?? 0})`)));
   tab.touch = async (selector, n) => tab.tap(...(await tab.run(`prova.middle(${JSON.stringify(selector)}, ${n ?? 0})`)));
+  tab.share = async () => {
+    await tab.run('prova.sent = null');
+    await tab.press('#share');
+    return tab.until('prova.sent');
+  };
   tab.point = async (stop) => tab.move(...(await tab.run(`prova.at(${stop})`)));
   tab.done = async () => {
     assert.deepEqual(tab.errors, []);
@@ -139,8 +147,7 @@ describe('il sito', { concurrency: 8 }, () => {
     const now = () => clock(((Date.now() / 1000 + 3600 * (new Date().getTimezoneOffset() / -60)) % 86_400));
     assert.match(await tab.title(), new RegExp(`alle ${now()},`));
     assert.equal(await tab.text('#now'), '');
-    await pause(700);
-    assert.doesNotMatch(await tab.run('location.hash'), /ora=|giorno=/);
+    assert.deepEqual(await tab.share(), ['copy', SITE], 'niente di scelto, niente da dire nel link');
     for (const mode of ['arrivo', 'tempo', 'incontro', 'giornata']) {
       await tab.press(`[data-mode=${mode}]`);
       await pause(200);
@@ -309,8 +316,7 @@ describe('il sito', { concurrency: 8 }, () => {
     assert.equal(await tab.text('#ask'), 'Tra quanti minuti siete tutti lì');
     assert.equal(await tab.text('#legend'), '0 10 20 30 45 oltre 60');
     assert.equal(await tab.run(`document.querySelectorAll('#legend button').length`), 0);
-    await pause(700);
-    assert.doesNotMatch(await tab.run('location.hash'), /entro=/);
+    assert.doesNotMatch((await tab.share())[1], /entro=/);
     await tab.press('[data-mode=arrivo]');
     await tab.until(`document.querySelectorAll('#legend button').length === 6`);
     assert.equal(await tab.run(`document.querySelector('#legend [aria-pressed=true]').ariaLabel`), 'Entro 20 minuti', 'i minuti scelti altrove restano');
@@ -517,8 +523,7 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.press('[data-mode=casa]');
     await tab.until(`fermate.light.result?.latest`);
     assert.match(await tab.title(), /mercoledì 13 gennaio alle 20:00\. Da dove parti\?$/);
-    await pause(700);
-    assert.doesNotMatch(await tab.run('location.hash'), /ora=|giorno=/);
+    assert.doesNotMatch((await tab.share())[1], /ora=|giorno=/);
     await tab.press('h1 .choice', 2);
     await tab.until(`document.activeElement.type === 'time'`);
     for (const digit of '1830') await tab.key(digit);
@@ -566,7 +571,7 @@ describe('il sito', { concurrency: 8 }, () => {
   });
 
   for (const address of [hash({ fermata: 1263, entro: 20 }), hash({ vista: 'tempo', fermata: 1 }), hash({ vista: 'incontro', fermata: 100, con: '1,1263', ora: '18:30' }), hash({ vista: 'casa', fermata: 1, ora: '1:15', entro: undefined }), hash({ vista: 'giornata', ora: '9:00', entro: undefined })]) {
-    it(`si ricarica dov’era: ${address}`, async () => {
+    it(`un link si ricarica dov’era: ${address}`, async () => {
       const tab = await opened(address);
       if (address.includes('giornata')) await tab.press('#play');
       await pause(800);
@@ -576,12 +581,59 @@ describe('il sito', { concurrency: 8 }, () => {
       await tab.until(`globalThis.fermate && (fermate.light.result || fermate.state.mode === 'giornata')`, 15_000);
       await tab.run(HELP);
       if (!address.includes('giornata')) {
+        assert.equal(there, address, 'finché non si tocca niente il link resta');
         await tab.lit();
         assert.equal((await tab.title()).replace(/ [\d.]+ fermate/, ''), title.replace(/ [\d.]+ fermate/, ''), there);
       }
       await tab.done();
     });
   }
+  it('quello che si sceglie non finisce nell’indirizzo: ricaricando si riparte da capo', async () => {
+    const tab = await opened(hash({ fermata: 303, a: 2020 }), { before: fake(NOW) + TIMETABLE });
+    await tab.until(`document.querySelector('.legs')`);
+    assert.notEqual(await tab.run('location.hash'), '');
+    await tab.press('#acts button', 0);
+    await tab.until(`fermate.trip.from === ${stopOf(2020)} && document.querySelector('.legs')`);
+    assert.equal(await tab.run('location.href'), SITE, 'del link di prima non resta niente');
+    await tab.press('[data-mode=tempo]');
+    await tab.press('#legend button', 1);
+    await tab.until('fermate.state.limit === 20');
+    assert.equal(await tab.run('location.href'), SITE);
+    await tab.send('Page.reload');
+    await pause(300);
+    await tab.until('globalThis.fermate?.light.result', 15_000);
+    assert.deepEqual(await tab.run('[fermate.state.mode, fermate.state.pinned, fermate.state.goal, fermate.state.live, fermate.state.limit]'), ['arrivo', false, -1, true, 45]);
+    await tab.done();
+  });
+  it('condividi: il link apre quello che si vede, in ogni vista, e il tasto lo dice', async () => {
+    const day = iso(school), views = [
+      [{ fermata: 303, a: 2020, palo: 'esatto', entro: 45 }, `fermata=303&a=2020&palo=esatto&giorno=${day}&ora=8:30`],
+      [{ fermata: 303, entro: 20 }, `fermata=303&giorno=${day}&ora=8:30&entro=20`],
+      [{ vista: 'tempo', fermata: 1, entro: 60 }, `vista=tempo&fermata=1&giorno=${day}&ora=8:30&entro=60`],
+      [{ vista: 'incontro', fermata: 100, con: '1,1263', ora: '18:30' }, `vista=incontro&fermata=100&con=1,1263&giorno=${day}&ora=18:30`],
+      [{ vista: 'casa', fermata: 1, ora: '1:15' }, `vista=casa&fermata=1&giorno=${day}&ora=1:15`],
+      [{ vista: 'giornata', ora: '9:00' }, null],
+    ];
+    const what = `(({ mode, stop, others, goal, exact, day, time, live, limit }) => [mode, stop, others, goal, exact, day, time, live, limit])(fermate.state)`;
+    for (const [i, [parts, said_]] of views.entries()) {
+      const phone = i % 2 ? { width: 393, height: 660, scale: 2, phone: true } : {};
+      const tab = await opened(hash(parts), phone);
+      if (parts.vista === 'giornata') await tab.press('#play'); // It moves by itself.
+      const [way, link] = await tab.share(), seen = await tab.run(what);
+      assert.equal(way, phone.phone ? 'share' : 'copy');
+      if (said_) assert.equal(link, `${SITE}#${said_}`);
+      if (!phone.phone) {
+        await tab.until(`prova.text('#share') === 'Link copiato'`);
+        await tab.until(`prova.text('#share') === 'Condividi'`, 4000);
+      }
+      await tab.done();
+      const theirs = await opened(link.slice(SITE.length));
+      const [mine, other] = [seen, await theirs.run(what)];
+      if (parts.vista === 'giornata') for (const all of [mine, other]) all.splice(1, 1), (all[5] = Math.floor(all[5] / 600)); // The film goes on. Its stop is nobody's.
+      assert.deepEqual(other, mine, link);
+      await theirs.done();
+    }
+  });
   it('un indirizzo sbagliato non rompe, un link incollato si apre', async () => {
     const tab = await opened('#vista=boh&fermata=abc&giorno=boh&ora=99:99&entro=7&con=x,1');
     assert.match(await tab.title(), /^Da Piazza Maggiore/);
@@ -826,8 +878,7 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.until('fermate.trip.open === 1');
     assert.equal(await tab.run(`document.querySelectorAll('.ways button')[1].ariaExpanded`), 'true');
     assert.ok((await tab.text('.legs')).includes(clock(ways[1].steps.at(-1).arrives)));
-    await pause(600);
-    const link = await tab.run('location.hash');
+    const link = (await tab.share())[1].slice(SITE.length);
     assert.ok(link.includes(`fermata=303&a=${network.stops.code[second]}&palo=esatto`), link);
     // Back to front, and out.
     await tab.press('#acts button', 0);
@@ -951,8 +1002,8 @@ describe('il sito', { concurrency: 8 }, () => {
     const tab = await opened('', { ...phone, before: fake(NOW) + TIMETABLE, place: [...place(stop, 6), 60] });
     await tab.until(`fermate.state.pinned && fermate.state.stop === ${closestTo(stop, 6)} && prova.text('.board')`);
     assert.match(await tab.title(), new RegExp(`^Da ${nameOf(closestTo(stop, 6))}, oggi alle \\d+:\\d\\d\\. Dove vai\\?$`));
-    await pause(700);
-    assert.doesNotMatch(await tab.run('location.hash'), /fermata=/, 'la fermata più vicina non si scrive nel link');
+    assert.equal(await tab.run('location.hash'), '');
+    assert.deepEqual(await tab.share(), ['share', `${SITE}#fermata=${network.stops.code[closestTo(stop, 6)]}`], 'chi condivide manda la fermata che vede');
     // A better fix, in the first seconds, may change the stop.
     const [other, ...more] = twinsOf(closestTo(stop, 6));
     assert.ok(other !== undefined && !more.length, 'qui serve una fermata con un’altra di fronte');

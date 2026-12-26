@@ -145,20 +145,44 @@ function readAddress() {
   if (STEPS.includes(Number(said.get('entro')))) state.limit = Number(said.get('entro'));
 }
 readAddress();
-let addressTimer = 0;
-function writeAddress() {
-  clearTimeout(addressTimer);
-  addressTimer = setTimeout(() => {
-    const parts = [['vista', state.mode]];
-    // The stop closest to you is not written: whoever opens the page again, or gets the link, will be elsewhere.
-    if (state.mode !== 'arrivo' || (state.pinned && !state.placed)) parts.push(['fermata', stops.code[state.stop]]);
-    if (state.mode === 'arrivo' && state.goal >= 0) parts.push(['a', stops.code[state.goal]], ...(state.exact ? [['palo', 'esatto']] : []));
-    if (!state.live) parts.push(['giorno', toISO(dateOf(state.day))], ['ora', clock(state.time)]); // Otherwise: whenever you open it.
-    if (state.mode === 'arrivo' || state.mode === 'tempo') parts.push(['entro', state.limit]);
-    if (state.mode === 'incontro' && state.others.length) parts.push(['con', state.others.map((stop) => stops.code[stop]).join(',')]);
-    history.replaceState(null, '', `#${parts.map((part) => part.join('=')).join('&')}`);
-  }, 500);
+
+/** What you see, as a link. It says only what you chose: the rest is as the page opens by itself. */
+function link({ near = true } = {}) {
+  const { mode, stop, goal, others } = state, parts = [];
+  if (mode !== 'arrivo') parts.push(['vista', mode]);
+  if (mode === 'arrivo' ? state.pinned && (near || !state.placed) : mode !== 'giornata') parts.push(['fermata', stops.code[stop]]);
+  if (mode === 'arrivo' && goal >= 0) parts.push(['a', stops.code[goal]], ...(state.exact ? [['palo', 'esatto']] : []));
+  if (mode === 'incontro' && others.length) parts.push(['con', others.map((one) => stops.code[one]).join(',')]);
+  if (!state.live) parts.push(['giorno', toISO(dateOf(state.day))], ['ora', clock(state.time)]); // Otherwise: whenever you open it.
+  if ((mode === 'arrivo' || mode === 'tempo') && state.limit !== 45) parts.push(['entro', state.limit]);
+  return location.origin + location.pathname + (parts.length ? `#${parts.map((part) => part.join('=')).join('&')}` : '');
 }
+// Nothing you do ends up in the address: loaded again, the page starts afresh. The link it was opened with stays there
+// for as long as it is what you see. The stop closest to you doesn't count: it is not you who chose it.
+const brought = link({ near: false });
+function clearAddress() {
+  if (location.hash && link({ near: false }) !== brought) history.replaceState(null, '', location.pathname);
+}
+
+/** On a phone, to whoever you want; elsewhere it is copied. */
+async function share() {
+  const url = link();
+  if (touch.matches && navigator.share) return navigator.share({ title: document.title, url }).catch(() => {}); // You changed your mind.
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    return prompt('Copia il link', url); // The browser doesn't let us.
+  }
+  const button = $('#share'), says = button.querySelector('[role=status]');
+  button.dataset.done = '';
+  says.textContent = 'Link copiato';
+  clearTimeout(share.timer);
+  share.timer = setTimeout(() => {
+    delete button.dataset.done;
+    says.textContent = '';
+  }, 2500);
+}
+$('#share').addEventListener('click', share);
 
 // ---- Light ----
 
@@ -623,7 +647,7 @@ function write() {
     changed = true;
   }
   if (changed) measureWords();
-  writeAddress();
+  clearAddress();
 }
 
 /** Whether it is too late to leave at that hour. */

@@ -707,6 +707,33 @@ footer {
   min-height: 2.4rem; /* As tall as "Torna ad adesso", which comes and goes: the rest must not move. */
   margin-left: auto;
 }
+/* The answer takes the place of the word, and the button stays as wide as it was: its neighbours must not move. */
+#share {
+  position: relative;
+  white-space: nowrap;
+}
+#share svg {
+  margin-right: 0.45em;
+  vertical-align: -0.16em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#share[data-done] {
+  color: var(--ground);
+  background: var(--ink);
+}
+#share[data-done] :is(svg, span:first-of-type) {
+  visibility: hidden;
+}
+#share [role='status'] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
 #about {
   padding: 0;
   border: 0;
@@ -1001,13 +1028,24 @@ label + .kinds {
     justify-content: space-between;
     width: 100%;
     min-height: 2.1rem;
+    gap: 0.6rem;
   }
   #now {
+    white-space: nowrap;
+  }
+  #now,
+  #share {
     padding: 0.25rem 0.7rem 0.32rem;
   }
   #about {
     margin-left: auto;
     font-size: 0.86rem;
+  }
+  #about span {
+    display: none;
+  }
+  #about::first-letter {
+    text-transform: uppercase;
   }
   #ask {
     margin-bottom: 0.1rem;
@@ -1109,6 +1147,18 @@ label + .kinds {
   [data-view='arrivo'] .soft,
   [data-view='arrivo'] #acts .solid {
     padding: 0.42rem 0.7rem 0.5rem;
+  }
+}
+/* No room for the word: the sign alone. */
+@media (max-width: 23.9rem) {
+  #share svg {
+    margin: 0;
+  }
+  #share span {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: transparent;
   }
 }
 @media (max-width: 23.9rem) and (min-height: 34.01rem) {
