@@ -1,10 +1,11 @@
 // On the published network: journeys that can really be made, and none better left out.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { arrows, layOut } from '../site/js/route.js';
 import { BOTHER } from '../site/js/router.js';
 import { clock, openNetwork, seconds } from './network.mjs';
 
-const { router, network, name } = await openNetwork();
+const { router, network, links, name } = await openNetwork();
 const count = network.stops.x.length;
 const day = network.kinds.indexOf('S');
 const plan = router.day(day);
@@ -85,4 +86,48 @@ test('the board of forty stops is the timetable of the day', () => {
       for (let on = day + 1; on < back.day; on++) assert.equal(runs(on, 4 * 3600).length, 0, `${name(stop)}: passa già il giorno ${on}`);
     }
   }
+});
+
+test('the arrows on a journey point the way the bus goes', () => {
+  const stops = { ...network.stops, name };
+  let drawn = 0;
+  for (let n = 0; n < 120; n++) {
+    const { ways } = router.ways(day, random(count), [random(count)], seconds('8:00') + random(10 * 3600), { many: 1, days: 0 });
+    if (!ways.length) continue;
+    const rides = ways[0].steps.filter(({ line }) => line !== undefined);
+    const laid = layOut(ways[0], { links, lines: network.lines, stops });
+    assert.equal(laid.ways.length, rides.length);
+    rides.forEach((ride, i) => {
+      // The road again, straight from the data: bits as { from, to, before }, the last being the metres already gone.
+      const bits = [];
+      let long = 0;
+      for (const link of ride.links) {
+        for (let k = links.first[link]; k < links.first[link + 1] - 1; k++) {
+          const [ax, ay, bx, by] = links.points.slice(k * 2, k * 2 + 4), metres = Math.hypot(bx - ax, by - ay);
+          if (metres) bits.push({ ax, ay, east: (bx - ax) / metres, north: (by - ay) / metres, metres, before: long });
+          long += metres;
+        }
+      }
+      for (const scale of [0.008, 0.03, 0.1, 0.4]) {
+        const says = `${name(ride.from)} – ${name(ride.to)}, ${network.lines[ride.line][0]}, scala ${scale}`;
+        const all = arrows(laid.ways[i].stretches, scale);
+        drawn += all.length;
+        if (long * scale > 80) assert.ok(all.length, `${says}: nessuna freccia`);
+        assert.ok(all.length <= (long * scale) / 20 + 1, `${says}: ${all.length} frecce in ${Math.round(long * scale)} pixel`);
+        let gone = 0;
+        for (const { x, y, east, north } of all) {
+          assert.ok(Math.abs(Math.hypot(east, north) - 1) < 1e-6, says);
+          // On the road, further on than the one before, and turned as the road is there, or a few pixels before or after.
+          // A bus can come back along the same road: it's the first of its passages there where all this holds.
+          const here = bits.map((bit) => ({ ...bit, on: Math.max(0, Math.min(bit.metres, (x - bit.ax) * bit.east + (y - bit.ay) * bit.north)) }))
+            .filter((bit) => Math.hypot(bit.ax + bit.east * bit.on - x, bit.ay + bit.north * bit.on - y) < 0.6)
+            .map(({ before, on }) => before + on);
+          assert.ok(here.length, `${says}: una freccia fuori strada`);
+          gone = here.find((at) => at >= gone && bits.some((bit) => bit.before + bit.metres >= at - 6 / scale && bit.before <= at + 6 / scale && bit.east * east + bit.north * north > 0.7));
+          assert.ok(gone !== undefined, `${says}: una freccia storta o fuori ordine`);
+        }
+      }
+    });
+  }
+  assert.ok(drawn > 2000, `${drawn} frecce`);
 });

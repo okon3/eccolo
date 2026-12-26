@@ -1,5 +1,6 @@
 // Place names, and the circles of the map of time. Drawn on a canvas of their own, above the map.
 import { inkOn } from './format.js';
+import { arrows } from './route.js';
 import { css } from './sky.js';
 import { METRES_A_MINUTE } from './stage.js';
 
@@ -101,6 +102,26 @@ export function makeNames(canvas, { labels, stopName, byTraffic }) {
             break;
           }
         }
+        // Which way it goes, in the colour of its number.
+        const half = route.thick, tip = half * 0.5, arm = half * 0.68;
+        const pins = route.pins.map((one) => project(...one)), walks = route.walks.map((ends) => ends.map((one) => project(...one)));
+        const covered = (x, y) => pins.some(([px, py]) => Math.hypot(px - x, py - y) < 9 + half) || walks.some((ends) => fromLine([x, y], ...ends) < 2 + half);
+        pen.lineCap = 'round';
+        pen.lineWidth = Math.max(1.4, half * 0.38);
+        for (const { colour, stretches } of route.ways) {
+          pen.strokeStyle = inkOn(colour);
+          pen.beginPath();
+          for (const { x: east, y: north, east: dx, north: dy } of arrows(stretches, scale)) {
+            const [x, y] = project(east, north);
+            if (!free([x - half, y - half, x + half, y + half]) || covered(x, y)) continue;
+            // On the page north is up, and up is less.
+            const put_ = (ahead, aside) => [x + dx * ahead + dy * aside, y - dy * ahead + dx * aside];
+            pen.moveTo(...put_(-tip, arm));
+            pen.lineTo(...put_(tip, 0));
+            pen.lineTo(...put_(-tip, -arm));
+          }
+          pen.stroke();
+        }
       }
 
       if (rings) {
@@ -168,4 +189,11 @@ export function makeNames(canvas, { labels, stopName, byTraffic }) {
       }
     },
   };
+}
+
+/** How far a point is from the line between two others. */
+function fromLine([x, y], [ax, ay], [bx, by]) {
+  const [east, south] = [bx - ax, by - ay];
+  const part = Math.max(0, Math.min(1, ((x - ax) * east + (y - ay) * south) / (east * east + south * south || 1)));
+  return Math.hypot(ax + east * part - x, ay + south * part - y);
 }

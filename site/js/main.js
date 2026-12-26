@@ -1441,6 +1441,7 @@ function draw(colours) {
   if (target >= 0) pin(target, 6, 3, mode === 'giornata' ? lit : colours.ground);
 
   const time_ = mode === 'tempo';
+  const pathThick = shown?.laid ? clamp(3.5 * (scale / 0.03) ** 0.25, 3, 7) : clamp(2.6 * (scale / 0.03) ** 0.3, 2, 7); // Half of it. With arrows inside it needs more.
   painter.draw(
     {
       camera: [camera.now.x, camera.now.y, scale],
@@ -1462,7 +1463,7 @@ function draw(colours) {
       ring: colours.ink,
       thin: clamp(0.5 * (scale / 0.03) ** 0.35, 0.42, 2),
       thick: clamp((mode === 'giornata' ? 0.95 : 1.15) * (scale / 0.03) ** 0.42, 0.7, 6),
-      pathThick: clamp(2.6 * (scale / 0.03) ** 0.3, 2, 7),
+      pathThick,
       dot_: dotSize(),
       grown,
       words: [...words.flat(), ...Array(24)].slice(0, 24).map((v) => v ?? 0),
@@ -1478,7 +1479,7 @@ function draw(colours) {
     words,
     taken: signBox ? [signBox, corner] : [corner],
     here: here.place,
-    route: mode !== 'arrivo' || !(state.pinned || state.goal >= 0) ? null : { plates: shown?.laid?.plates ?? [], trace: shown?.laid?.trace ?? [], stops: going && shown?.laid ? shown.laid.stops : [state.pinned ? stop : -1, state.goal].filter((one) => one >= 0).map((one) => ({ x: stops.x[one], y: stops.y[one], name: stops.name(one), text: stops.name(one) })) },
+    route: mode !== 'arrivo' || !(state.pinned || state.goal >= 0) ? null : { plates: shown?.laid?.plates ?? [], trace: shown?.laid?.trace ?? [], ways: shown?.laid?.ways ?? [], pins: shown?.laid?.pins ?? [], walks: shown?.laid?.walks ?? [], thick: pathThick, stops: going && shown?.laid ? shown.laid.stops : [state.pinned ? stop : -1, state.goal].filter((one) => one >= 0).map((one) => ({ x: stops.x[one], y: stops.y[one], name: stops.name(one), text: stops.name(one) })) },
     visible: (i) => !time_ || light.minutes[i] <= Math.min(light.clock, 1e4),
     rings: time_ ? { source: stop, minutes: STEPS, limit } : null,
   });

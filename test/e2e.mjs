@@ -10,7 +10,7 @@ import { openNetwork } from './network.mjs';
 
 const PORT = 4391, SITE = `http://localhost:${PORT}/`;
 const STEPS = [10, 20, 30, 45, 60, 90];
-const { network, router, stop: stopOf, name: nameOf } = await openNetwork();
+const { network, router, links, stop: stopOf, name: nameOf } = await openNetwork();
 const count = network.stops.x.length;
 const iso = (day) => new Date(Date.parse(network.first) + day * 86_400_000).toISOString().slice(0, 10);
 const school = network.kinds.indexOf('S');
@@ -862,6 +862,31 @@ describe('il sito', { concurrency: 8 }, () => {
     assert.deepEqual([await again.state('stop'), await again.state('goal')], [source, second], 'il link riporta al viaggio');
     assert.deepEqual(await listed(again), ways.map(summary));
     await again.done();
+  });
+
+  it('sulle linee del percorso le frecce vanno dove va l’autobus', async () => {
+    // Every line drawn on the canvas of the names, as lists of points: an arrow is one of three.
+    const spy = `{ const pen = CanvasRenderingContext2D.prototype; globalThis.drawn = []; for (const [name, run] of [['clearRect', () => (drawn = [])], ['moveTo', (x, y) => drawn.push([[x, y]])], ['lineTo', (x, y) => drawn.at(-1)?.push([x, y])]]) { const real = pen[name]; pen[name] = function (...all) { if (this.canvas.id === 'names') run(...all); return real.apply(this, all); }; } }`;
+    const [from, to] = [303, 2020].map(stopOf);
+    for (const options of [{}, { width: 393, height: 660, scale: 2, phone: true }]) {
+      const tab = await opened(hash({ fermata: 303, a: 2020, palo: 'esatto', ora: '14:30' }), { before: spy, ...options });
+      await tab.until('fermate.trip.ways.length && prova.settled()', 12_000);
+      await pause(500);
+      const way = waysOf(from, to, 14.5 * 3600, school, true).ways[0];
+      const road = ridesOf(way).flatMap((ride) => ride.links).flatMap((link) => Array.from({ length: links.first[link + 1] - links.first[link] - 1 }, (_, k) => [...links.points.slice((links.first[link] + k) * 2, (links.first[link] + k) * 2 + 4)]));
+      const bits = await tab.run(`${JSON.stringify(road)}.map(([a, b, c, d]) => [...fermate.camera.toScreen(a, b), ...fermate.camera.toScreen(c, d)])`);
+      const all = (await tab.run('drawn')).filter((points) => points.length === 3);
+      assert.ok(all.length >= (options.phone ? 3 : 8), `${all.length} frecce`);
+      for (const [[ax, ay], [x, y], [bx, by]] of all) {
+        const east = x - (ax + bx) / 2, south = y - (ay + by) / 2;
+        const near = bits.filter(([px, py, qx, qy]) => {
+          const long = (qx - px) ** 2 + (qy - py) ** 2 || 1, part = Math.max(0, Math.min(1, ((x - px) * (qx - px) + (y - py) * (qy - py)) / long));
+          return Math.hypot(px + (qx - px) * part - x, py + (qy - py) * part - y) < 5;
+        });
+        assert.ok(near.some(([px, py, qx, qy]) => (qx - px) * east + (qy - py) * south > 0.7 * Math.hypot(qx - px, qy - py) * Math.hypot(east, south)), `freccia a ${Math.round(x)}, ${Math.round(y)}: ${near.length ? 'al contrario' : 'fuori strada'}`);
+      }
+      await tab.done();
+    }
   });
 
   it('la destinazione si cerca per nome, l’ora si cambia dalla frase, e se di giorno in giorno non c’è niente lo dice', async () => {
