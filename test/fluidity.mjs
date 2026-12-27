@@ -48,7 +48,7 @@ try {
   results.push(await measure('Verso casa, il tempo scorre', `(n) => { if (n < 0) { ${mode('casa')}; document.querySelector('.pole').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' })); document.querySelector('#play').click(); } }`, 6));
   results.push(await measure('Una giornata, ora di punta', `(n) => { if (n < 0) ${mode('giornata')} }`, 9));
   // From via Irnerio to another part of the city, with a change.
-  await tab.run(`location.hash = '#vista=arrivo&fermata=303&a=8019&giorno=${day}&ora=7:30'`);
+  await tab.run(`location.hash = '#vista=arrivo&fermata=303&a=8019&ora=7:30'`);
   await pause(500);
   await tab.until('globalThis.fermate?.trip.ways.length', 30_000);
   await pause(4000);

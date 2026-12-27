@@ -84,7 +84,7 @@ export async function openChrome() {
         }
       };
       const mouse = (type, x, y, more) => send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'mouse', ...more });
-      const touch = (type, points) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+      const touch = (type, points, timestamp) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })), timestamp });
       const KEYS = { Enter: 13, Escape: 27, Tab: 9, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
       if (slowdown > 1) await send('Emulation.setCPUThrottlingRate', { rate: slowdown });
       return {
@@ -118,14 +118,19 @@ export async function openChrome() {
           await touch('touchStart', [[x, y]]);
           await touch('touchEnd', []);
         },
-        /** Fingers that move together through the given positions, one every `pace` milliseconds. */
-        async fingers(steps, pace = 16) {
-          await touch('touchStart', steps[0]);
-          for (const step of steps.slice(1)) {
+        /**
+         * Fingers that move together through the given positions, one every `pace` milliseconds, and then stay for `rest`.
+         * The page is told these times, not how long the messages take: how fast a finger goes doesn't depend on the computer.
+         */
+        async fingers(steps, pace = 16, rest = 0) {
+          const start = Date.now() / 1000, last = steps.length - 1;
+          await touch('touchStart', steps[0], start);
+          for (let i = 1; i <= last; i++) {
             await pause(pace);
-            await touch('touchMove', step);
+            await touch('touchMove', steps[i], start + (i * pace) / 1000);
           }
-          await touch('touchEnd', []);
+          await pause(rest);
+          await touch('touchEnd', [], start + (last * pace + rest) / 1000);
         },
         async shot(path) {
           const { data } = await send('Page.captureScreenshot', { format: 'png' });

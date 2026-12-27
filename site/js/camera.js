@@ -3,9 +3,15 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const NEAREST = 1.2, FARTHEST = 0.0045; // Pixels per metre.
 const AGAIN = 280, NEAR = 40; // A second tap comes within so many milliseconds, and so many pixels from the first.
 const DOUBLE = 110; // Pixels of sliding that make the map twice as big.
+const PULL = 7; // How hard the camera is drawn to where it is going: each second it covers so many times what is left.
+const GLIDE = 0.325; // Let go while it moves, the map runs on: in so many seconds its speed falls to a third.
+const SLOW = 100, FAST = 3500; // Pixels per second. Slower than that it stops with the finger.
 
-/** `tap` says what the tap would do. With a finger that waits a moment: it could be the first of two. */
-export function makeCamera(canvas, { tap, moved }) {
+/**
+ * `tap` says what the tap would do. With a finger that waits a moment: it could be the first of two.
+ * `edges`: west, east, south, north. Running on, the map doesn't go beyond them.
+ */
+export function makeCamera(canvas, { tap, moved, edges: [west, east, south, north] }) {
   // Where the camera is, and where it is going.
   const now = { x: 0, y: 0, scale: 0.03 }, goal = { x: 0, y: 0, scale: 0.03 };
   const centre = { x: 0, y: 0 };
@@ -13,6 +19,8 @@ export function makeCamera(canvas, { tap, moved }) {
   let travelled = 0, pinch = null, still = false;
   let first = null; // The tap that waits: where it was, what it does, its timer.
   let slide = null; // Where the second one is: the map grows and shrinks around it.
+  let trail = [], alone = 0; // Where the finger has just been, and since when a pinch is over.
+  let pull = PULL, caught = false; // Running on, the camera is drawn more gently. Caught: this finger came down to stop it.
 
   const at = (px, py, from = goal) => ({ x: from.x + (px - centre.x) / from.scale, y: from.y - (py - centre.y) / from.scale });
 
@@ -22,12 +30,35 @@ export function makeCamera(canvas, { tap, moved }) {
     goal.scale = clamp(goal.scale * factor, FARTHEST, NEAREST);
     goal.x = under.x - (px - centre.x) / goal.scale;
     goal.y = under.y + (py - centre.y) / goal.scale;
+    pull = PULL;
     if (instant) Object.assign(now, goal);
+    moved();
+  }
+
+  /** The finger has left the map: if it was moving, the map goes on the same way, slower and slower. */
+  function glide(time) {
+    const [from, to] = [trail.find((point) => time - point.time < 100), trail.at(-1)];
+    if (still || !from || time - to.time > 50 || time < alone) return;
+    const seconds = (time - from.time) / 1000, [vx, vy] = [(to.x - from.x) / seconds, (to.y - from.y) / seconds];
+    const speed = Math.hypot(vx, vy);
+    if (!(speed > SLOW)) return;
+    const far = (Math.min(1, FAST / speed) * GLIDE) / now.scale, [dx, dy] = [-vx * far, vy * far];
+    const part = (at, by, low, high) => (by ? clamp(((by > 0 ? high : low) - at) / by, 0, 1) : 1);
+    const all = Math.min(part(now.x, dx, west, east), part(now.y, dy, south, north));
+    Object.assign(goal, { x: now.x + dx * all, y: now.y + dy * all });
+    pull = 1 / (GLIDE * all); // It sets off as fast as the finger, wherever it has to stop.
     moved();
   }
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button) return;
+    if (!pointers.size) caught = false;
+    if (pull !== PULL) {
+      caught = Math.hypot(goal.x - now.x, goal.y - now.y) * now.scale * pull > SLOW;
+      Object.assign(goal, now);
+      pull = PULL;
+    }
+    trail = [{ x: event.clientX, y: event.clientY, time: event.timeStamp }];
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     pinch = slide = null;
@@ -53,6 +84,7 @@ export function makeCamera(canvas, { tap, moved }) {
     const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
+    trail = [...trail.slice(-20), { ...pointer, time: event.timeStamp }];
     travelled += Math.hypot(dx, dy);
     if (pointers.size === 1) {
       if (travelled < 6) return;
@@ -82,11 +114,15 @@ export function makeCamera(canvas, { tap, moved }) {
       if (slide) zoom(slide.x, slide.y, 2);
       else if (event.pointerType === 'mouse') tap(event)(true);
       else {
-        const act = tap(event);
+        const act = caught ? () => {} : tap(event);
         settle(true);
         first = { x: event.clientX, y: event.clientY, act, timer: setTimeout(settle, AGAIN, true) };
       }
-    } else settle(true);
+    } else {
+      settle(true);
+      if (pointers.size) [trail, alone] = [[], event.timeStamp + 150]; // Two fingers never leave together: the last one isn't dragging.
+      else if (event.type === 'pointerup' && event.pointerType !== 'mouse' && !slide) glide(event.timeStamp);
+    }
     slide = null;
   };
   canvas.addEventListener('pointerup', release);
@@ -111,18 +147,21 @@ export function makeCamera(canvas, { tap, moved }) {
     go(to, instant) {
       Object.assign(goal, to);
       goal.scale = clamp(goal.scale, FARTHEST, NEAREST);
+      pull = PULL;
       if (instant) Object.assign(now, goal);
     },
     /** One frame closer. Returns whether it is still moving. */
     step(seconds) {
-      const pull = still ? 1 : 1 - Math.exp(-seconds * 7);
+      const part = still ? 1 : 1 - Math.exp(-seconds * pull);
       const ratio = goal.scale / now.scale;
-      now.scale *= ratio ** pull;
-      now.x += (goal.x - now.x) * pull;
-      now.y += (goal.y - now.y) * pull;
+      now.scale *= ratio ** part;
+      now.x += (goal.x - now.x) * part;
+      now.y += (goal.y - now.y) * part;
       const left = Math.max(Math.abs(Math.log(ratio)) * 400, Math.hypot(goal.x - now.x, goal.y - now.y) * now.scale);
-      if (left < 0.05) Object.assign(now, goal);
-      return left >= 0.05;
+      if (left >= (pull === PULL ? 0.05 : 0.3)) return true;
+      Object.assign(now, goal);
+      pull = PULL;
+      return false;
     },
     toScreen: (x, y) => [centre.x + (x - now.x) * now.scale, centre.y - (y - now.y) * now.scale],
     toMetres: (px, py) => at(px, py, now),

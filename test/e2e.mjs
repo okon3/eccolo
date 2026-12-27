@@ -777,7 +777,7 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.until(`fermate.state.pinned && fermate.state.stop === ${stop}`);
     await tab.until('prova.settled()');
     const [was, [px, py]] = [await scale(), await at(stop)];
-    await tab.fingers([0, 20, 40, 60].map((d) => [[px + d, py]]));
+    await tab.fingers([0, 20, 40, 60].map((d) => [[px + d, py]]), 16, 120);
     assert.equal(await scale(), was);
     assert.ok(Math.abs((await at(stop))[0] - px - 60) < 8, 'un dito sposta');
     await tab.press('.cross', 0);
@@ -790,6 +790,64 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.fingers([0, 1, 2, 3, 4, 5, 6].map(() => [two]));
     await tab.until(`fermate.state.stop === ${free[0]} && fermate.state.goal === ${free.at(-1)}`);
     await tab.done();
+  });
+
+  it('lasciata in movimento, la mappa prosegue da sola e rallenta; un dito la ferma, senza scegliere niente', async () => {
+    const phone = { width: 390, height: 844, scale: 2, phone: true };
+    const [tab, calm] = await Promise.all([opened(hash({}), phone), opened(hash({}), { ...phone, reduced: true })]);
+    await Promise.all([tab.lit(), calm.lit()]);
+    const [stop] = some(await tab.run('prova.pick(14)'), 1), spot = (from = tab) => from.run(`prova.at(${stop})`);
+    // Every frame, from now on.
+    const film = (from = tab) => from.run(`(globalThis.film = [], requestAnimationFrame(function one(now) { film.push([now, ...prova.at(${stop})]); requestAnimationFrame(one); }), 0)`);
+    const line = (dx, dy, n = 6) => Array.from({ length: n }, (_, i) => [[200 + dx * i, 420 + dy * i]]);
+    // 750 pixels per second to the right, 375 up: it goes on for about a third of that, the same way.
+    await Promise.all([film(), film(calm)]);
+    const at = await spot();
+    await Promise.all([tab.fingers(line(12, -6)), calm.fingers(line(12, -6))]);
+    await Promise.all([tab.until('prova.settled()'), pause(300)]);
+    const [x, y] = await spot(), [on, up] = [x - at[0] - 60, at[1] - y - 30];
+    assert.ok(on > 200 && on < 270 && Math.abs(on / up - 2) < 0.15, `prosegue di ${on} e ${up}`);
+    const frames = await tab.run('film');
+    assert.ok(frames.every(([, one], i) => !i || one >= frames[i - 1][1] - 0.01), 'sempre avanti');
+    // The first half of the way takes less than half as long as what comes after, up to nine tenths.
+    const [set, half, most] = [0, 0.5, 0.9].map((part) => frames.find(([, one]) => one > x - on * (1 - part))[0]);
+    assert.ok(most - half > 1.5 * (half - set) && most - set < 1500, `rallenta: ${half - set} ms e ${most - half} ms`);
+    // Who has asked for less movement gets none.
+    const [still] = await spot(calm);
+    assert.ok(Math.abs(still - at[0] - 60) < 8, `con meno animazioni si ferma con il dito: ${still - at[0]}`);
+
+    // A finger that stops before it leaves, stops the map.
+    const before = await spot();
+    await tab.fingers(line(-12, 6), 16, 120);
+    await pause(200);
+    assert.ok(Math.abs((await spot())[0] - before[0] + 60) < 8, 'dito fermo, mappa ferma');
+    // Two fingers that leave one after the other: nothing runs on.
+    const wide = await tab.run('fermate.camera.now.scale');
+    await tab.fingers([0, 1, 2, 3].map((i) => (i < 3 ? [[180 - i * 10, 400], [220 + i * 10, 440]] : [[150, 400]])));
+    await pause(60);
+    const left = await tab.run('[fermate.camera.goal.x, fermate.camera.now.x, fermate.camera.now.scale]');
+    assert.ok(left[2] > wide * 1.2 && Math.abs(left[0] - left[1]) * left[2] < 1, 'dopo un pizzico resta dov’è');
+
+    // Running, a finger stops it and that is all. The next one chooses.
+    await tab.run(`fermate.camera.go({ x: fermate.stops.x[${stop}], y: fermate.stops.y[${stop}], scale: 0.04 }, true)`);
+    await tab.fingers(line(0, 40, 5));
+    await pause(60);
+    await tab.tap(200, 420);
+    const [one, two] = [await spot(), (await pause(400), await spot())];
+    assert.ok(Math.hypot(one[0] - two[0], one[1] - two[1]) < 1, 'il dito la ferma');
+    assert.deepEqual(await tab.run('[fermate.state.pinned, fermate.state.goal]'), [false, -1]);
+    const [next] = some(await tab.run('prova.pick(14)'), 1);
+    await tab.tap(...(await tab.run(`prova.at(${next})`)));
+    await tab.until(`fermate.state.pinned && fermate.state.stop === ${next}`);
+
+    // However hard you throw it, the middle of the page stays where there are stops.
+    await tab.until('prova.settled()');
+    const north = Math.max(...network.stops.y);
+    await tab.run(`fermate.camera.go({ y: ${north - 12_000}, scale: 0.04 }, true)`);
+    await tab.fingers(line(0, 45, 5));
+    await tab.until('prova.settled()');
+    assert.ok(Math.abs((await tab.run('fermate.camera.now.y')) - north) < 20, 'si ferma all’ultima fermata');
+    await Promise.all([tab.done(), calm.done()]);
   });
 
   it('la × non si divide mai tra due righe, comunque si chiami la fermata', async () => {

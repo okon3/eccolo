@@ -1181,6 +1181,7 @@ const camera = makeCamera(canvas, {
   moved() {
     awake = true;
   },
+  edges: [Math.min(...stops.x), Math.max(...stops.x), Math.min(...stops.y), Math.max(...stops.y)],
 });
 /** A stop, or the empty map if it's -1, was clicked or tapped. */
 function take(stop, mouse) {
