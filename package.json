@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "description": "Il prossimo autobus, dove cambiare e fin dove si arriva da ogni fermata TPER.",
+  "homepage": "https://eccolo.web.app",
+  "repository": "github:okon3/eccolo",
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node tools/serve.mjs",
