@@ -32,10 +32,8 @@ const measure = (label, action, seconds) =>
 
 let tab;
 try {
-  // Always the same hour, the busiest: a school day at half past seven.
-  const { first, kinds } = await (await fetch(`${address}/data/network.json`)).json();
-  const day = new Date(Date.parse(first) + kinds.indexOf('S') * 86_400_000).toISOString().slice(0, 10);
-  tab = await chrome.tab(`${address}/#giorno=${day}&ora=7:30`, phone ? { width: 390, height: 844, scale: 3, phone, slowdown } : {});
+  // Always the same hour, the busiest: half past seven. The day is today's: to compare, not on a holiday.
+  tab = await chrome.tab(`${address}/#ora=7:30`, phone ? { width: 390, height: 844, scale: 3, phone, slowdown } : {});
   await tab.until('globalThis.fermate?.light.result', 30_000);
   await pause(4000);
   const mode = (name) => `document.querySelector('[data-mode=${name}]').click()`;

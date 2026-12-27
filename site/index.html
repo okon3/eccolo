@@ -32,7 +32,7 @@
         <h1 data-words>Carico le fermate e gli orari.</h1>
         <p id="hint" data-words></p>
         <div id="acts" hidden></div>
-        <button type="button" id="fold" aria-controls="steps" aria-expanded="true"><svg viewBox="0 0 28 10" width="28" height="10" aria-hidden="true"><path d="M3 2l11 6 11-6"/></svg></button>
+        <button type="button" id="fold" aria-controls="steps" aria-expanded="false"><svg viewBox="0 0 28 10" width="28" height="10" aria-hidden="true"><path d="M3 2l11 6 11-6"/></svg></button>
         <div id="steps" data-words hidden></div>
       </div>
     </main>
@@ -67,11 +67,6 @@
       <label for="search">Cerca una fermata, per nome o per codice</label>
       <input id="search" type="search" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="found" aria-autocomplete="list">
       <ul id="found" role="listbox" aria-label="Fermate trovate"></ul>
-    </div>
-
-    <div id="when" popover class="panel">
-      <div class="kinds"></div>
-      <label>Un altro giorno <input type="date"></label>
     </div>
 
     <div id="hour" popover class="panel">

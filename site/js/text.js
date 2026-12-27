@@ -1,5 +1,5 @@
 // What the page says. Every view is a sentence whose underlined parts can be changed.
-import { clock, dayName, inkOn, minutes, number } from './format.js';
+import { clock, inkOn, minutes, number } from './format.js';
 
 const element = (tag, props = {}, ...children) => {
   const it = Object.assign(document.createElement(tag), props);
@@ -72,7 +72,6 @@ export function makeText({ stops, lines, act }) {
     goal: (words) => choice(words, act.goal),
     from: (stop) => [parts.stop(stop), cross('partenza', stop, act.noStart)],
     to: (stop) => [parts.goal(stops.name(stop)), cross('destinazione', stop, act.noGoal)],
-    day: (date, near) => choice(near || dayName(date), act.when),
     time() {
       live.time = choice('', act.hour);
       live.time.classList.add('live');
@@ -85,20 +84,22 @@ export function makeText({ stops, lines, act }) {
     },
   };
 
+  /** The day is said only when the timetables don't reach today. */
+  const at = ({ date }) => [date ? `, ${date} alle ` : ' alle ', parts.time()];
   const sentences = {
     parti: (s) =>
       s.goal >= 0
-        ? ['Da ', ...parts.from(s.stop), ' a ', ...parts.to(s.goal), ', ', parts.day(s.date, s.near), ' alle ', parts.time(), '.']
-        : ['Da ', ...parts.from(s.stop), ', ', parts.day(s.date, s.near), ' alle ', parts.time(), '. ', parts.goal('Dove\u00a0vai?')],
+        ? ['Da ', ...parts.from(s.stop), ' a ', ...parts.to(s.goal), ...at(s), '.']
+        : ['Da ', ...parts.from(s.stop), ...at(s), '. ', parts.goal('Dove\u00a0vai?')],
     dove: (s) => (s.goal >= 0 ? ['Per andare a ', ...parts.to(s.goal), ', da dove parti?'] : ['Da dove parti?']),
-    arrivo: (s) => ['Da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), ', in ', parts.long(s.limit), ' arrivi a ', parts.live('count')],
-    tempo: (s) => ['La città a ', parts.long(s.limit), ' da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. Più lontano vuol dire più tempo.'],
+    arrivo: (s) => ['Da ', parts.stop(s.stop), ...at(s), ', in ', parts.long(s.limit), ' arrivi a ', parts.live('count')],
+    tempo: (s) => ['La città a ', parts.long(s.limit), ' da ', parts.stop(s.stop), ...at(s), '. Più lontano vuol dire più tempo.'],
     incontro: (s) =>
       s.sources.length < 2
-        ? ['Una persona parte da ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. E l’altra?']
-        : [`Partendo in ${['due', 'tre', 'quattro', 'cinque'][s.sources.length - 2]} `, parts.day(s.date), ' alle ', parts.time(), ...(s.best >= 0 ? [', il posto migliore per trovarsi è ', stops.name(s.best), ', alle ', parts.live('meet'), '.'] : [', entro un’ora e mezza non c’è un posto dove trovarsi.'])],
-    casa: (s) => ['Vuoi essere a casa, vicino a ', parts.stop(s.stop), ', ', parts.day(s.date), ' alle ', parts.time(), '. Da\u00a0dove\u00a0parti?'],
-    giornata: (s) => ['Sono le ', parts.time(), ' di ', parts.day(s.date), '. In strada ci sono ', parts.live('buses'), '.'],
+        ? ['Una persona parte da ', parts.stop(s.stop), ...at(s), '. E l’altra?']
+        : [`Partendo in ${['due', 'tre', 'quattro', 'cinque'][s.sources.length - 2]}`, ...at(s), ...(s.best >= 0 ? [', il posto migliore per trovarsi è ', stops.name(s.best), ', alle ', parts.live('meet'), '.'] : [', entro un’ora e mezza non c’è un posto dove trovarsi.'])],
+    casa: (s) => ['Vuoi essere a casa, vicino a ', parts.stop(s.stop), s.date ? '' : ',', ...at(s), '. Da\u00a0dove\u00a0parti?'],
+    giornata: (s) => ['Sono le ', parts.time(), s.date ? ` di ${s.date}` : '', '. In strada ci sono ', parts.live('buses'), '.'],
   };
 
   const same = (key, before) => key === before;

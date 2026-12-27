@@ -21,5 +21,4 @@ export const inkOn = (colour) => {
 };
 export const dayName = (date) => long.format(date);
 export const fullDate = (date) => full.format(date);
-export const toISO = (date) => new Date(date).toISOString().slice(0, 10);
 export const addDays = (date, days) => new Date(+date + days * DAY);

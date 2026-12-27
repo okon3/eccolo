@@ -181,6 +181,7 @@ h1 {
   background: var(--wash);
   font-size: 0.78em;
   font-weight: 600;
+  white-space: nowrap; /* Or a long name leaves half of it on the line before. */
   cursor: pointer;
   pointer-events: auto;
 }

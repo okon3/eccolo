@@ -17,7 +17,7 @@ const school = network.kinds.indexOf('S');
 const said = (iso_) => new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso_));
 const clock = (seconds) => `${Math.floor(seconds / 3600 + 1e-9) % 24}:${String(Math.floor(seconds / 60 + 1e-6) % 60).padStart(2, '0')}`;
 const HOUR = 8.5 * 3600;
-const hash = (parts) => `#${Object.entries({ vista: 'arrivo', giorno: iso(school), ora: '8:30', entro: 45, ...parts }).filter(([, value]) => value !== undefined).map((part) => part.join('=')).join('&')}`;
+const hash = (parts) => `#${Object.entries({ vista: 'arrivo', ora: '8:30', entro: 45, ...parts }).filter(([, value]) => value !== undefined).map((part) => part.join('=')).join('&')}`;
 
 /** How many stops the sentence should count. */
 const within = (stop, limit, time = HOUR, day = school) => router.reach(day, stop, time).minutes.reduce((sum, minutes) => sum + (minutes <= limit), 0) - 1;
@@ -33,6 +33,8 @@ const HELP = `globalThis.prova = {
   pick(gap = 8, reachable = true) {
     const { stops, light, state, stage } = fermate, out = [];
     const boxes = [...document.querySelectorAll('[data-words], .tools, #strip')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect());
+    // On a phone the words are a band as wide as the page, and beside them the map isn't there.
+    if (innerWidth < 832) for (const box of boxes) box.x = 0, box.width = innerWidth;
     const all = [...Array(stops.count).keys()].map((i) => prova.at(i));
     for (let i = 0; i < stops.count; i++) {
       const [x, y] = all[i];
@@ -58,8 +60,10 @@ const fake = (date) => `{ globalThis.later = 0; const Real = Date, gap = Real.pa
 const TIMETABLE = `{ const real = fetch; globalThis.fetch = (what, ...rest) => (String(what).startsWith('passaggi') ? Promise.resolve(new Response('', { status: 404 })) : real(what, ...rest)); }`;
 
 let chrome, server;
-const opened = async (address, options) => {
-  const tab = await chrome.tab(SITE + address, options);
+/** The page always shows today. With an address, today is `day`: one with school, if nobody says otherwise. */
+const opened = async (address, { day = school, before = '', ...options } = {}) => {
+  const clocked = !address || before.includes('globalThis.later');
+  const tab = await chrome.tab(SITE + address, { ...options, before: (clocked ? '' : fake(`${iso(day)}T08:10:00+01:00`)) + before });
   await tab.until(`globalThis.fermate && (fermate.light.result || fermate.state.mode === 'giornata')`, 15_000);
   await tab.run(HELP);
   tab.title = () => tab.run('prova.title()');
@@ -190,7 +194,7 @@ describe('il sito', { concurrency: 8 }, () => {
       await tab.point(stop);
       await tab.until(`fermate.state.stop === ${stop} && prova.lit()`);
       const title = await tab.title();
-      assert.ok(title.startsWith(`Da ${nameOf(stop)}, ${said(iso(school))} alle 8:30, in 45 minuti`), title);
+      assert.ok(title.startsWith(`Da ${nameOf(stop)} alle 8:30, in 45 minuti`), title);
       assert.equal(digits(title.match(/arrivi a ([\d.]+) fermat/)[1]), within(stop, 45), title);
       assert.ok((await tab.text('#sign')).startsWith(nameOf(stop)));
     }
@@ -231,7 +235,7 @@ describe('il sito', { concurrency: 8 }, () => {
     const centres = await tab.run(`STEPS_ = [0,1,2,3,4,5].map((i) => prova.middle('#legend button span', i))`);
     await tab.drag([centres[3], centres[4], centres[5]].map(([x, y]) => [x, y - 24]));
     await check(90);
-    await tab.press('h1 .choice', 3);
+    await tab.press('h1 .choice', 2);
     const rows = await tab.until(`prova.text('#long')`);
     for (const limit of STEPS) assert.ok(rows.includes(`${limit} minuti ${within(source, limit).toLocaleString('it-IT', { useGrouping: 'always' })} fermate`), rows);
     await tab.press('#long button', 1);
@@ -278,7 +282,7 @@ describe('il sito', { concurrency: 8 }, () => {
   for (const [mode, asks, verb] of [['arrivo', 'A che ora parti?', 'Parti alle '], ['tempo', 'A che ora parti?', 'Parti alle '], ['incontro', 'A che ora partite?', 'Partite alle '], ['casa', 'A che ora vuoi essere a casa?', 'A casa alle '], ['giornata', 'Che ora vuoi vedere?', '']]) {
     it(`l’ora si sceglie dalla frase, in "${mode}"`, async () => {
       const tab = await opened(hash({ vista: mode, fermata: 100, ora: '18:30', con: mode === 'incontro' ? '1,1263' : undefined }));
-      const at = mode === 'giornata' ? 0 : ['arrivo', 'casa'].includes(mode) ? 2 : mode === 'tempo' ? 3 : 1;
+      const at = { arrivo: 1, tempo: 2, incontro: 0, casa: 1, giornata: 0 }[mode];
       const open = async () => {
         await tab.press('h1 .choice', at);
         assert.ok((await tab.until(`prova.text('#hour')`)).startsWith(asks), await tab.text('#hour'));
@@ -298,7 +302,7 @@ describe('il sito', { concurrency: 8 }, () => {
       await tab.run(`(() => { const i = document.querySelector('#hour input'); i.value = '00:20'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await shows('0:20');
       assert.equal(await tab.state('time'), 24 * 3600 + 1200, 'mezzanotte e venti è ancora la stessa notte');
-      assert.ok((await tab.title()).includes(said(iso(school + 1))));
+      assert.equal(await tab.state('day'), school);
       await tab.key('Escape');
       assert.equal(await tab.text('#hour'), '');
       await open();
@@ -331,7 +335,8 @@ describe('il sito', { concurrency: 8 }, () => {
     assert.equal(await hour(), '16:00');
     await tab.drag([[left + width / 2, top], [left + width * 0.75, top], [left + width * 0.875, top]]);
     assert.equal(await hour(), '1:00');
-    assert.ok((await tab.title()).includes(`${said(iso(school + 1))} alle 1:00`), 'dopo mezzanotte la data è quella dopo');
+    assert.match(await tab.title(), / alle 1:00/);
+    assert.equal(await tab.state('day'), school, 'dopo mezzanotte è ancora la stessa notte');
     await tab.drag([[left + 50, top], [2, top]]);
     assert.equal(await hour(), '4:00');
     await tab.key('ArrowRight', 3);
@@ -352,32 +357,18 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.done();
   });
 
-  it('il giorno: i cinque tipi, una data a scelta, Esc', async () => {
-    const tab = await opened(hash({}));
-    for (let i = 0; i < 5; i++) {
-      await tab.press('h1 .choice', 1);
-      await tab.until(`prova.text('#when')`);
-      const label = await tab.run(`document.querySelectorAll('#when .kinds span')[${i}].textContent`);
-      await tab.press('#when .kinds button', i);
-      await tab.until('fermate.light.clock < 1e4'); // The new light has started.
-      await tab.lit();
-      const day = await tab.state('day');
-      assert.equal(said(iso(day)), label);
-      const title = await tab.title();
-      assert.ok(title.includes(label), title);
-      assert.equal(digits(title.match(/arrivi a ([\d.]+) fermat/)[1]), within(stopOf(100), 45, HOUR, day), title);
-      if (i) assert.ok(['S', 'Aa', 'D', 'V'][i - 1].includes(network.kinds[day]), `${label}: ${network.kinds[day]}`);
-    }
-    await tab.press('[data-mode=tempo]'); // Which holds the stop.
-    await tab.press('[data-mode=arrivo]');
-    await tab.press('h1 .choice', 1);
-    await tab.until(`prova.text('#when')`);
-    await tab.run(`(() => { const i = document.querySelector('#when input'); i.value = '${iso(120)}'; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await tab.until(`fermate.state.day === 120`);
-    await tab.key('Escape');
-    assert.equal(await tab.text('#when'), '');
-    assert.equal(await tab.state('pinned'), true, 'Esc chiude il pannello, non libera la partenza');
+  it('il giorno è sempre oggi: un vecchio link non lo cambia, e se passa la notte cambia da solo', async () => {
+    const tab = await opened('#fermata=303&giorno=2027-03-03&ora=8:30');
+    await tab.until(`prova.text('.board')`);
+    assert.equal(await tab.state('day'), school);
+    assert.equal(await tab.title(), `Da ${nameOf(stopOf(303))} alle 8:30. Dove vai?`);
     await tab.done();
+    const night = await opened('#fermata=303&ora=22:00', { before: fake('2027-01-13T23:50:00+01:00') + TIMETABLE });
+    assert.equal(await night.state('day'), wednesday);
+    await night.run('globalThis.later = 300');
+    await night.until(`fermate.state.day === ${wednesday + 1}`);
+    assert.equal(await night.state('time'), 22 * 3600, 'l’ora scelta resta');
+    await night.done();
   });
 
   it('la ricerca: nome, codice, accenti, niente, tasti e clic', async () => {
@@ -432,7 +423,10 @@ describe('il sito', { concurrency: 8 }, () => {
     await distances('dal centro');
     const [target] = some(await tab.run('prova.pick()'), 1);
     await tab.point(target);
-    await tab.until(`fermate.state.target === ${target} && prova.text('#steps h2')`);
+    await tab.until(`fermate.state.target === ${target} && prova.text('#sign')`);
+    assert.match(await tab.text('#sign'), /\d+ min.*, alle \d+:\d\d/);
+    await pause(400);
+    assert.equal(await tab.text('#steps'), '', 'nessun percorso a coprire i cerchi');
     await tab.click(...(await tab.run(`prova.at(${target})`)));
     await tab.until(`fermate.state.stop === ${target}`);
     await distances('dopo un clic');
@@ -488,11 +482,11 @@ describe('il sito', { concurrency: 8 }, () => {
 
   for (const [ora, by] of [['20:00', 20], ['8:30', 8.5], ['0:15', 24.25]]) {
     it(`ultimo per casa: per esserci alle ${ora}, da ogni fermata l’ultima partenza che arriva in tempo`, async () => {
-      const tab = await opened(hash({ vista: 'casa', fermata: 1263, ora }));
+      const tab = await opened(hash({ vista: 'casa', fermata: 1263, ora }), { before: fake(`${iso(school)}T05:00:00+01:00`) }); // Early enough: no departure is in the past.
       await tab.lit();
       const home = stopOf(1263), until = by * 3600;
       const { latest, minutes } = router.home(school, home, until);
-      assert.equal(await tab.title(), `Vuoi essere a casa, vicino a Pomponazzi, ${said(iso(school + (by >= 24)))} alle ${ora}. Da dove parti?`);
+      assert.equal(await tab.title(), `Vuoi essere a casa, vicino a Pomponazzi, alle ${ora}. Da dove parti?`);
       assert.equal(await tab.text('#legend'), ['prima', ...[60, 45, 30, 20, 10].map((before) => clock(until - before * 60))].join(' '));
       const theirs = await tab.run(`[...fermate.light.minutes]`);
       for (let i = 0; i < count; i++) assert.ok(minutes[i] === Infinity ? theirs[i] === 1e6 : Math.abs(minutes[i] - theirs[i]) < 0.01, nameOf(i));
@@ -522,9 +516,9 @@ describe('il sito', { concurrency: 8 }, () => {
     const tab = await opened('', { before: fake('2027-01-13T18:20:00+01:00') });
     await tab.press('[data-mode=casa]');
     await tab.until(`fermate.light.result?.latest`);
-    assert.match(await tab.title(), /mercoledì 13 gennaio alle 20:00\. Da dove parti\?$/);
-    assert.doesNotMatch((await tab.share())[1], /ora=|giorno=/);
-    await tab.press('h1 .choice', 2);
+    assert.match(await tab.title(), /, alle 20:00\. Da dove parti\?$/);
+    assert.doesNotMatch((await tab.share())[1], /ora=/);
+    await tab.press('h1 .choice', 1);
     await tab.until(`document.activeElement.type === 'time'`);
     for (const digit of '1830') await tab.key(digit);
     await tab.key('Enter');
@@ -536,7 +530,7 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.point(late);
     await tab.until(`prova.text('#steps h2') === ${JSON.stringify(`Da ${nameOf(late)} l’ultima partenza era alle ${clock(latest[late])}`)}`);
     await tab.press('[data-mode=arrivo]');
-    assert.match(await tab.title(), /oggi alle 18:2\d\. Dove vai\?$/);
+    assert.match(await tab.title(), / alle 18:2\d\. Dove vai\?$/);
     assert.equal(await tab.state('live'), true);
     await tab.press('[data-mode=casa]');
     assert.match(await tab.title(), /alle 18:30\. Da dove/);
@@ -561,11 +555,13 @@ describe('il sito', { concurrency: 8 }, () => {
     const sign = await tab.until(`fermate.state.target === ${stop} && prova.text('#sign .next')`);
     const { line, leaves } = router.board(school, stop, time).next[0];
     assert.ok(sign.startsWith(`${network.lines[line][0]} ${clock(leaves)}`), sign);
-    await tab.press('h1 .choice', 1);
-    await tab.until(`prova.text('#when')`);
-    await tab.press('#when .kinds button', 3);
+    const rest = await opened(hash({ vista: 'giornata', ora: '9:00' }), { day: network.kinds.indexOf('D') });
+    await rest.until(`document.querySelector('#play').ariaPressed === 'true'`);
+    await rest.press('#play');
+    await rest.run(`(() => { const i = document.querySelector('#hour input'); i.value = '${clock(time).padStart(5, '0')}'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await pause(700);
-    const sunday = Number((await tab.title()).match(/ci sono (\d+) mezzi/)[1]);
+    const sunday = Number((await rest.title()).match(/ci sono (\d+) mezzi/)[1]);
+    await rest.done();
     assert.ok(sunday < buses / 2, `di festa ${sunday}, feriale ${buses}`);
     await tab.done();
   });
@@ -606,12 +602,12 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.done();
   });
   it('condividi: il link apre quello che si vede, in ogni vista, e il tasto lo dice', async () => {
-    const day = iso(school), views = [
-      [{ fermata: 303, a: 2020, palo: 'esatto', entro: 45 }, `fermata=303&a=2020&palo=esatto&giorno=${day}&ora=8:30`],
-      [{ fermata: 303, entro: 20 }, `fermata=303&giorno=${day}&ora=8:30&entro=20`],
-      [{ vista: 'tempo', fermata: 1, entro: 60 }, `vista=tempo&fermata=1&giorno=${day}&ora=8:30&entro=60`],
-      [{ vista: 'incontro', fermata: 100, con: '1,1263', ora: '18:30' }, `vista=incontro&fermata=100&con=1,1263&giorno=${day}&ora=18:30`],
-      [{ vista: 'casa', fermata: 1, ora: '1:15' }, `vista=casa&fermata=1&giorno=${day}&ora=1:15`],
+    const views = [
+      [{ fermata: 303, a: 2020, palo: 'esatto', entro: 45 }, `fermata=303&a=2020&palo=esatto&ora=8:30`],
+      [{ fermata: 303, entro: 20 }, `fermata=303&ora=8:30&entro=20`],
+      [{ vista: 'tempo', fermata: 1, entro: 60 }, `vista=tempo&fermata=1&ora=8:30&entro=60`],
+      [{ vista: 'incontro', fermata: 100, con: '1,1263', ora: '18:30' }, `vista=incontro&fermata=100&con=1,1263&ora=18:30`],
+      [{ vista: 'casa', fermata: 1, ora: '1:15' }, `vista=casa&fermata=1&ora=1:15`],
       [{ vista: 'giornata', ora: '9:00' }, null],
     ];
     const what = `(({ mode, stop, others, goal, exact, day, time, live, limit }) => [mode, stop, others, goal, exact, day, time, live, limit])(fermate.state)`;
@@ -663,16 +659,17 @@ describe('il sito', { concurrency: 8 }, () => {
     const night = await opened('', { before: fake('2027-02-13T02:10:00+01:00') });
     await night.lit();
     const title = await night.title();
-    assert.ok(title.includes('sabato 13 febbraio alle 2:10'), title);
+    assert.ok(title.includes(' alle 2:10'), title);
     assert.equal(iso(await night.state('day')), '2027-02-12');
     await night.done();
     const summer = await opened('', { before: fake('2027-05-12T10:20:00+02:00') });
-    assert.ok((await summer.title()).includes('mercoledì 12 maggio alle 10:20'), await summer.title());
+    assert.ok((await summer.title()).includes(' alle 10:20'), await summer.title());
     await summer.done();
     const late = await opened('', { before: fake('2027-09-20T10:20:00+02:00') });
     assert.equal(await late.state('live'), false);
     assert.equal(await late.text('#now'), '');
-    assert.doesNotMatch(await late.title(), /settembre/);
+    const shows = await late.state('day');
+    assert.ok(network.kinds[shows] === 'S' && (await late.title()).includes(`, ${said(iso(shows))} alle 10:20`), 'dice di che giorno sono gli orari');
     await late.done();
   });
 
@@ -702,9 +699,9 @@ describe('il sito', { concurrency: 8 }, () => {
     assert.ok((await tab.run('fermate.camera.goal.scale')) > scale * 1.8, 'il pizzico ingrandisce');
     const [x] = await tab.run('[fermate.camera.goal.x]');
     await tab.fingers([0, 1, 2, 3, 4, 5].map((i) => [[150 + i * 20, 420]]));
-    assert.ok((await tab.run('fermate.camera.goal.x')) < x - 100, 'un dito sposta');
+    assert.ok((await tab.run('fermate.camera.goal.x')) < x - 80 / (await tab.run('fermate.camera.goal.scale')), 'un dito sposta');
     assert.deepEqual([await tab.state('stop'), await tab.state('goal')], [source, -1], 'spostare non sceglie');
-    for (const [panel, n] of [['#find', 0], ['#when', 1], ['#hour', 2], ['#find', 3]]) await opens('h1 .choice', panel, n);
+    for (const [panel, n] of [['#find', 0], ['#hour', 1], ['#find', 2]]) await opens('h1 .choice', panel, n);
     await tab.touch('[data-mode=tempo]');
     await tab.until(`fermate.state.mode === 'tempo' && prova.settled()`);
     const [left, top, width] = await tab.run(`(() => { const b = document.querySelector('.day canvas').getBoundingClientRect(); return [b.left, b.top + 20, b.width]; })()`);
@@ -713,7 +710,7 @@ describe('il sito', { concurrency: 8 }, () => {
     const ends = await tab.run(`[2, 3, 4].map((i) => prova.middle('#legend button span', i))`);
     await tab.fingers(ends.map(([a, b]) => [[a, b - 22]]));
     assert.equal(await tab.state('limit'), 60);
-    for (const [panel, n] of [['#long', 0], ['#find', 1], ['#when', 2], ['#hour', 3]]) await opens('h1 .choice', panel, n);
+    for (const [panel, n] of [['#long', 0], ['#find', 1], ['#hour', 2]]) await opens('h1 .choice', panel, n);
     await opens('#about', '#facts');
     for (const mode of ['incontro', 'casa', 'giornata', 'arrivo']) {
       await tab.run(`document.querySelector('[data-mode=${mode}]').scrollIntoView({ inline: 'center' })`);
@@ -746,6 +743,66 @@ describe('il sito', { concurrency: 8 }, () => {
       await tab.done();
     });
   }
+
+  it('con un dito solo: due tocchi e il secondo scorre per ingrandire, e nessuna fermata viene scelta', async () => {
+    const tab = await opened(hash({}), { width: 390, height: 844, scale: 2, phone: true });
+    await tab.lit();
+    const [stop] = some(await tab.run('prova.pick(14)'), 1), at = (one) => tab.run(`prova.at(${one})`);
+    const scale = () => tab.run('fermate.camera.goal.scale'), chosen = () => tab.run('[fermate.state.pinned, fermate.state.goal]');
+    const slide = async (by) => {
+      const [x, y] = await at(stop);
+      await tab.tap(x, y);
+      await pause(60);
+      await tab.fingers([0, 0.2, 0.5, 0.8, 1].map((part) => [[x + 3, y + by * part]]));
+      const now = await at(stop);
+      assert.ok(Math.hypot(now[0] - x, now[1] - y) < 4, `la fermata toccata resta sotto il dito: ${[x, y]} e ${now}`);
+    };
+    const before = await scale();
+    await slide(110);
+    assert.ok(Math.abs((await scale()) / before - 2) < 0.1, 'in giù ingrandisce');
+    await slide(-110);
+    assert.ok(Math.abs((await scale()) / before - 1) < 0.1, 'in su rimpicciolisce');
+    await pause(400);
+    assert.deepEqual(await chosen(), [false, -1]);
+    // Without sliding, one step closer.
+    const [x, y] = await at(stop);
+    await tab.tap(x, y);
+    await tab.tap(x, y);
+    await tab.until('prova.settled()');
+    assert.ok(Math.abs((await scale()) / before - 2) < 0.1, 'due tocchi fermi ingrandiscono');
+    await pause(400);
+    assert.deepEqual(await chosen(), [false, -1]);
+    // A finger that comes back later moves the map, as ever. And two quick taps on two stops are two choices.
+    await tab.tap(...(await at(stop)));
+    await tab.until(`fermate.state.pinned && fermate.state.stop === ${stop}`);
+    await tab.until('prova.settled()');
+    const [was, [px, py]] = [await scale(), await at(stop)];
+    await tab.fingers([0, 20, 40, 60].map((d) => [[px + d, py]]));
+    assert.equal(await scale(), was);
+    assert.ok(Math.abs((await at(stop))[0] - px - 60) < 8, 'un dito sposta');
+    await tab.press('.cross', 0);
+    await tab.until('!fermate.state.pinned && prova.settled()');
+    // The first one is low, where the list will be: the map moves to show it, but not before the second has been touched.
+    const free = await tab.run(`prova.pick(14).sort((a, b) => prova.at(b)[1] - prova.at(a)[1])`);
+    const [one, two] = [await at(free[0]), await at(free.at(-1))];
+    assert.ok(Math.hypot(one[0] - two[0], one[1] - two[1]) > 60, 'servono due fermate lontane');
+    await tab.tap(...one);
+    await tab.fingers([0, 1, 2, 3, 4, 5, 6].map(() => [two]));
+    await tab.until(`fermate.state.stop === ${free[0]} && fermate.state.goal === ${free.at(-1)}`);
+    await tab.done();
+  });
+
+  it('la × non si divide mai tra due righe, comunque si chiami la fermata', async () => {
+    const long = [...Array(count).keys()].sort((a, b) => nameOf(b).length - nameOf(a).length), picked = [...some(long.slice(0, 400), 5), stopOf(303)];
+    for (const options of [{ width: 2000, height: 1128 }, { width: 1100, height: 800 }, { width: 390, height: 844, scale: 2, phone: true }]) {
+      const tab = await opened(hash({ fermata: network.stops.code[picked[0]], a: network.stops.code[picked[1]] }), options);
+      for (const stop of picked) for (const width of [0, 20, 40, 60, 80]) {
+        const cut = await tab.run(`(() => { const s = fermate.state; s.stop = ${stop}; const h = document.querySelector('h1'); h.style.maxWidth = (h.parentElement.clientWidth - ${width}) + 'px'; document.querySelectorAll('h1 .choice:not(.cross)')[0].textContent = fermate.stops.name(${stop}); return [...document.querySelectorAll('.cross')].map((cross) => { const [box, ...more] = cross.getClientRects(), name = [...cross.previousElementSibling.getClientRects()].at(-1); return [more.length, Math.abs(name.right - box.left) > 14 || box.top > name.bottom]; }); })()`);
+        assert.deepEqual(cut, [[0, false], [0, false]], `${nameOf(stop)}, ${options.width - width}`);
+      }
+      await tab.done();
+    }
+  });
 
   it('a tastiera: tutto si raggiunge, ha un nome e si vede dov’è', async () => {
     const tab = await opened(hash({ fermata: 100 }));
@@ -858,7 +915,7 @@ describe('il sito', { concurrency: 8 }, () => {
       await clicks(goal);
       await tab.until(`fermate.trip.to === ${goal} && document.querySelector('.legs')`);
       assert.equal(await tab.state('stop'), source, 'la partenza resta');
-      assert.equal(await tab.title(), `Da ${nameOf(source)} a ${nameOf(goal)}, ${said(iso(school))} alle 8:30.`);
+      assert.equal(await tab.title(), `Da ${nameOf(source)} a ${nameOf(goal)} alle 8:30.`);
       const { ways } = waysTo(source, goal);
       assert.deepEqual(await listed(tab), ways.map(summary));
       const legs = await tab.text('.legs'), rides = ridesOf(ways[0]);
@@ -942,7 +999,7 @@ describe('il sito', { concurrency: 8 }, () => {
 
   it('la destinazione si cerca per nome, l’ora si cambia dalla frase, e se di giorno in giorno non c’è niente lo dice', async () => {
     const tab = await opened(hash({ fermata: 303 }));
-    await tab.press('h1 .choice', 3);
+    await tab.press('h1 .choice', 2);
     await tab.until(`document.activeElement.id === 'search'`);
     assert.ok((await tab.text('#find')).startsWith('Dove vai?'));
     await tab.type('ospedale maggiore');
@@ -950,7 +1007,7 @@ describe('il sito', { concurrency: 8 }, () => {
     await tab.until(`document.querySelector('.legs')`);
     const source = stopOf(303), goal = await tab.state('goal');
     assert.equal(nameOf(goal), 'Ospedale Maggiore');
-    await tab.press('h1 .choice', 3);
+    await tab.press('h1 .choice', 2);
     await tab.until(`document.activeElement.type === 'time'`);
     for (const digit of '2350') await tab.key(digit);
     await tab.key('Enter');
@@ -968,7 +1025,7 @@ describe('il sito', { concurrency: 8 }, () => {
     const sunday = network.kinds.indexOf('D');
     await Promise.all([[303, school, 8.5], [1, sunday, 21], [100, school, 25.5], [1263, sunday, 9], [4001, school, 13]].filter(([code]) => stopOf(code) !== undefined).map(async ([code, day, hour]) => {
       const time = hour * 3600, stop = stopOf(code);
-      const tab = await opened(hash({ fermata: code, giorno: iso(day), ora: clock(time) }));
+      const tab = await opened(hash({ fermata: code, ora: clock(time) }), { day });
       await tab.until(`prova.text('#steps h2')`);
       const { next, over, absent } = router.calls(day, stop, time);
       const shown = await tab.run(`[...document.querySelectorAll('.board li')].map((li) => ({ line: li.querySelector('.plate').textContent, times: [li.querySelector('.wait b').textContent, ...[...li.querySelectorAll('.wait time')].map((t) => t.textContent)] }))`);
@@ -987,7 +1044,7 @@ describe('il sito', { concurrency: 8 }, () => {
       assert.deepEqual(greyed.map(([line]) => line), [...over.filter(({ line }) => !coming.has(line)), ...absent].map(({ line }) => lineOf(line)));
       for (const [, words] of greyed) assert.match(words, /^(Ultima alle \d+:\d\d, torna |Ultima alle \d+:\d\d, non torna|Torna )/);
       const titles = await tab.run(`[...document.querySelectorAll('#steps h3')].map((h) => h.textContent)`);
-      if (absent.length) assert.equal(titles.at(-1), 'In questa data non passano');
+      if (absent.length) assert.equal(titles.at(-1), 'Oggi non passano');
       assert.match(await tab.text('#steps .source'), /^Orari programmati/);
       await tab.done();
     }));
@@ -1001,7 +1058,7 @@ describe('il sito', { concurrency: 8 }, () => {
     const stop = stopOf(303), phone = { width: 390, height: 664, scale: 2, phone: true };
     const tab = await opened('', { ...phone, before: fake(NOW) + TIMETABLE, place: [...place(stop, 6), 60] });
     await tab.until(`fermate.state.pinned && fermate.state.stop === ${closestTo(stop, 6)} && prova.text('.board')`);
-    assert.match(await tab.title(), new RegExp(`^Da ${nameOf(closestTo(stop, 6))}, oggi alle \\d+:\\d\\d\\. Dove vai\\?$`));
+    assert.match(await tab.title(), new RegExp(`^Da ${nameOf(closestTo(stop, 6))} alle \\d+:\\d\\d\\. Dove vai\\?$`));
     assert.equal(await tab.run('location.hash'), '');
     assert.deepEqual(await tab.share(), ['share', `${SITE}#fermata=${network.stops.code[closestTo(stop, 6)]}`], 'chi condivide manda la fermata che vede');
     // A better fix, in the first seconds, may change the stop.
@@ -1112,6 +1169,11 @@ describe('il sito', { concurrency: 8 }, () => {
     const rows = () => tab.run(`[...document.querySelectorAll('#steps li')].filter((li) => li.checkVisibility()).length`);
     const grip = async () => (await tab.run(`prova.middle('#fold')`)).map(Math.round);
     const drag = async (by) => { const [x, y] = await grip(); await tab.fingers([0, 0.1, 0.3, 0.6, 1].map((part) => [[x, y + by * part]])); await tab.until('prova.settled()'); };
+    // It opens folded: the next bus, and the map.
+    assert.deepEqual([await rows(), await tab.run(`document.querySelector('#fold').ariaExpanded`), await tab.run(`document.querySelector('#fold').ariaLabel`)], [1, 'false', 'Apri l’elenco']);
+    await tab.touch('#fold');
+    await tab.until(`document.querySelector('#fold').ariaExpanded === 'true'`);
+    await pause(100);
     const [top, all] = [await open(), await rows()];
     assert.ok(all > 3);
     const folded = async (yes, how) => {
@@ -1177,6 +1239,7 @@ describe('il sito', { concurrency: 8 }, () => {
     for (const size of [{ width: 393, height: 660, scale: 1, phone: true }, { width: 1280, height: 720 }]) {
       const tab = await opened(`#vista=arrivo&fermata=3355&a=${network.stops.code[goal[0]]}&palo=esatto`, { ...size, before: fake(now) + TIMETABLE });
       await tab.until(`document.querySelectorAll('.ways button').length > 3`);
+      if (size.phone) await tab.touch('#fold');
       await pause(400);
       const keys = await tab.run(`[...document.querySelectorAll('.ways button')].map((b) => b.dataset.key)`);
       for (const key of keys.slice(1)) {
@@ -1268,6 +1331,8 @@ describe('il sito', { concurrency: 8 }, () => {
     const tab = await opened(address({ from, to }), { before: fake(NOW), width: 390, height: 664, scale: 2, phone: true });
     const note = await tab.until(`prova.text('#steps p.late')`);
     assert.ok(note.startsWith(`Con questo ritardo rischi di perdere il ${lineOf(two.line)} a ${nameOf(two.from)}`), note);
+    await tab.touch('#fold');
+    await tab.until(`prova.text('.legs')`);
     assert.ok((await tab.text('.legs')).includes('6 minuti di ritardo'));
     assert.match(await tab.text('#steps h2'), new RegExp(`^${lineOf(one.line)} passa tra ${Math.floor((one.leaves + 360) / 60) - Math.floor(at / 60)} minuti`));
     // On board: the list goes on, this journey stays on show, and says where to get off.
